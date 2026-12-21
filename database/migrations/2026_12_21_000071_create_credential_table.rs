@@ -1,33 +1,19 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "credential" (
-  "id" varchar(36) PRIMARY KEY NOT NULL,
-  "salt" bytea,
-  "type" varchar(255),
-  "user_id" varchar(36),
-  "created_date" bigint,
-  "user_label" varchar(255),
-  "secret_data" text,
-  "credential_data" text,
-  "priority" integer
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_user_credential" ON "credential" USING BTREE ("user_id")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"ALTER TABLE "credential" ADD CONSTRAINT "fk_pfyr0glasqyl0dei3kl69r6v0" FOREIGN KEY ("user_id") REFERENCES "user_entity" ("id") DEFERRABLE INITIALLY IMMEDIATE"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("credential", |table| {
+            table.string("id").length(36).primary();
+            table.binary("salt").nullable();
+            table.string("type").nullable();
+            table.string("user_id").length(36).nullable();
+            table.big_integer("created_date").nullable();
+            table.string("user_label").nullable();
+            table.text("secret_data").nullable();
+            table.text("credential_data").nullable();
+            table.integer("priority").nullable();
+            table.index(["user_id"]).name("idx_user_credential");
+            table.foreign(["user_id"]).references("user_entity", ["id"]).name("fk_pfyr0glasqyl0dei3kl69r6v0").deferrable();
+        })
+        .await
 }

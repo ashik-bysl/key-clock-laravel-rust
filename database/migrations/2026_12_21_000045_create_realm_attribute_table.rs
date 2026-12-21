@@ -1,28 +1,14 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "realm_attribute" (
-  "name" varchar(255) NOT NULL,
-  "realm_id" varchar(36) NOT NULL,
-  "value" text,
-  PRIMARY KEY ("name", "realm_id")
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_realm_attr_realm" ON "realm_attribute" USING BTREE ("realm_id")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"ALTER TABLE "realm_attribute" ADD CONSTRAINT "fk_8shxd6l3e9atqukacxgpffptw" FOREIGN KEY ("realm_id") REFERENCES "realm" ("id") DEFERRABLE INITIALLY IMMEDIATE"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("realm_attribute", |table| {
+            table.string("name");
+            table.string("realm_id").length(36);
+            table.text("value").nullable();
+            table.primary(["name", "realm_id"]);
+            table.index(["realm_id"]).name("idx_realm_attr_realm");
+            table.foreign(["realm_id"]).references("realm", ["id"]).name("fk_8shxd6l3e9atqukacxgpffptw").deferrable();
+        })
+        .await
 }

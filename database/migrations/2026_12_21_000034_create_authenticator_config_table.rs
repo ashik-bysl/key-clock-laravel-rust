@@ -1,27 +1,13 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "authenticator_config" (
-  "id" varchar(36) PRIMARY KEY NOT NULL,
-  "alias" varchar(255),
-  "realm_id" varchar(36)
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_auth_config_realm" ON "authenticator_config" USING BTREE ("realm_id")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"ALTER TABLE "authenticator_config" ADD CONSTRAINT "fk_auth_realm" FOREIGN KEY ("realm_id") REFERENCES "realm" ("id") DEFERRABLE INITIALLY IMMEDIATE"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("authenticator_config", |table| {
+            table.string("id").length(36).primary();
+            table.string("alias").nullable();
+            table.string("realm_id").length(36).nullable();
+            table.index(["realm_id"]).name("idx_auth_config_realm");
+            table.foreign(["realm_id"]).references("realm", ["id"]).name("fk_auth_realm").deferrable();
+        })
+        .await
 }

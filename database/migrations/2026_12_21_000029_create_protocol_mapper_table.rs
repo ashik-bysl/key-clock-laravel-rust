@@ -1,42 +1,18 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "protocol_mapper" (
-  "id" varchar(36) PRIMARY KEY NOT NULL,
-  "name" varchar(255) NOT NULL,
-  "protocol" varchar(255) NOT NULL,
-  "protocol_mapper_name" varchar(255) NOT NULL,
-  "client_id" varchar(36),
-  "client_scope_id" varchar(36)
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_clscope_protmap" ON "protocol_mapper" USING BTREE ("client_scope_id")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_protocol_mapper_client" ON "protocol_mapper" USING BTREE ("client_id")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"ALTER TABLE "protocol_mapper" ADD CONSTRAINT "fk_cli_scope_mapper" FOREIGN KEY ("client_scope_id") REFERENCES "client_scope" ("id") DEFERRABLE INITIALLY IMMEDIATE"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"ALTER TABLE "protocol_mapper" ADD CONSTRAINT "fk_pcm_realm" FOREIGN KEY ("client_id") REFERENCES "client" ("id") DEFERRABLE INITIALLY IMMEDIATE"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("protocol_mapper", |table| {
+            table.string("id").length(36).primary();
+            table.string("name");
+            table.string("protocol");
+            table.string("protocol_mapper_name");
+            table.string("client_id").length(36).nullable();
+            table.string("client_scope_id").length(36).nullable();
+            table.index(["client_scope_id"]).name("idx_clscope_protmap");
+            table.index(["client_id"]).name("idx_protocol_mapper_client");
+            table.foreign(["client_scope_id"]).references("client_scope", ["id"]).name("fk_cli_scope_mapper").deferrable();
+            table.foreign(["client_id"]).references("client", ["id"]).name("fk_pcm_realm").deferrable();
+        })
+        .await
 }

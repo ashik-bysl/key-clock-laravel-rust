@@ -1,16 +1,12 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "authenticator_config_entry" (
-  "authenticator_id" varchar(36) NOT NULL,
-  "value" text,
-  "name" varchar(255) NOT NULL,
-  PRIMARY KEY ("authenticator_id", "name")
-)"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("authenticator_config_entry", |table| {
+            table.string("authenticator_id").length(36);
+            table.text("value").nullable();
+            table.string("name");
+            table.primary(["authenticator_id", "name"]);
+        })
+        .await
 }

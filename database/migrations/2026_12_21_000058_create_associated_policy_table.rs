@@ -1,33 +1,14 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "associated_policy" (
-  "policy_id" varchar(36) NOT NULL,
-  "associated_policy_id" varchar(36) NOT NULL,
-  PRIMARY KEY ("policy_id", "associated_policy_id")
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_assoc_pol_assoc_pol_id" ON "associated_policy" USING BTREE ("associated_policy_id")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"ALTER TABLE "associated_policy" ADD CONSTRAINT "fk_frsr5s213xcx4wnkog82ssrfy" FOREIGN KEY ("associated_policy_id") REFERENCES "resource_server_policy" ("id") DEFERRABLE INITIALLY IMMEDIATE"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"ALTER TABLE "associated_policy" ADD CONSTRAINT "fk_frsrpas14xcx4wnkog82ssrfy" FOREIGN KEY ("policy_id") REFERENCES "resource_server_policy" ("id") DEFERRABLE INITIALLY IMMEDIATE"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("associated_policy", |table| {
+            table.string("policy_id").length(36);
+            table.string("associated_policy_id").length(36);
+            table.primary(["policy_id", "associated_policy_id"]);
+            table.index(["associated_policy_id"]).name("idx_assoc_pol_assoc_pol_id");
+            table.foreign(["associated_policy_id"]).references("resource_server_policy", ["id"]).name("fk_frsr5s213xcx4wnkog82ssrfy").deferrable();
+            table.foreign(["policy_id"]).references("resource_server_policy", ["id"]).name("fk_frsrpas14xcx4wnkog82ssrfy").deferrable();
+        })
+        .await
 }

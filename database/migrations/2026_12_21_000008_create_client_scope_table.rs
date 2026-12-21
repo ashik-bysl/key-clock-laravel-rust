@@ -1,29 +1,15 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "client_scope" (
-  "id" varchar(36) PRIMARY KEY NOT NULL,
-  "name" varchar(255),
-  "realm_id" varchar(36),
-  "description" varchar(255),
-  "protocol" varchar(255)
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE UNIQUE INDEX "uk_cli_scope" ON "client_scope" ("realm_id", "name")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_realm_clscope" ON "client_scope" USING BTREE ("realm_id")"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("client_scope", |table| {
+            table.string("id").length(36).primary();
+            table.string("name").nullable();
+            table.string("realm_id").length(36).nullable();
+            table.string("description").nullable();
+            table.string("protocol").nullable();
+            table.unique(["realm_id", "name"]).name("uk_cli_scope");
+            table.index(["realm_id"]).name("idx_realm_clscope");
+        })
+        .await
 }

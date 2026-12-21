@@ -1,20 +1,16 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "broker_link" (
-  "identity_provider" varchar(255) NOT NULL,
-  "storage_provider_id" varchar(255),
-  "realm_id" varchar(36) NOT NULL,
-  "broker_user_id" varchar(255),
-  "broker_username" varchar(255),
-  "token" text,
-  "user_id" varchar(255) NOT NULL,
-  PRIMARY KEY ("identity_provider", "user_id")
-)"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("broker_link", |table| {
+            table.string("identity_provider");
+            table.string("storage_provider_id").nullable();
+            table.string("realm_id").length(36);
+            table.string("broker_user_id").nullable();
+            table.string("broker_username").nullable();
+            table.text("token").nullable();
+            table.string("user_id");
+            table.primary(["identity_provider", "user_id"]);
+        })
+        .await
 }

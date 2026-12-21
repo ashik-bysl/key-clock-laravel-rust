@@ -1,22 +1,13 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "user_session_note" (
-  "user_session" varchar(36) NOT NULL,
-  "name" varchar(255) NOT NULL,
-  "value" varchar(2048),
-  PRIMARY KEY ("user_session", "name")
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"ALTER TABLE "user_session_note" ADD CONSTRAINT "fk5edfb00ff51d3472" FOREIGN KEY ("user_session") REFERENCES "user_session" ("id") DEFERRABLE INITIALLY IMMEDIATE"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("user_session_note", |table| {
+            table.string("user_session").length(36);
+            table.string("name");
+            table.string("value").length(2048).nullable();
+            table.primary(["user_session", "name"]);
+            table.foreign(["user_session"]).references("user_session", ["id"]).name("fk5edfb00ff51d3472").deferrable();
+        })
+        .await
 }

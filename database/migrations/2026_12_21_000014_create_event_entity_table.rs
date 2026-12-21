@@ -1,29 +1,20 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "event_entity" (
-  "id" varchar(36) PRIMARY KEY NOT NULL,
-  "client_id" varchar(255),
-  "details_json" varchar(2550),
-  "error" varchar(255),
-  "ip_address" varchar(255),
-  "realm_id" varchar(255),
-  "session_id" varchar(255),
-  "event_time" bigint,
-  "type" varchar(255),
-  "user_id" varchar(255),
-  "details_json_long_value" text
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_event_time" ON "event_entity" USING BTREE ("realm_id", "event_time")"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("event_entity", |table| {
+            table.string("id").length(36).primary();
+            table.string("client_id").nullable();
+            table.string("details_json").length(2550).nullable();
+            table.string("error").nullable();
+            table.string("ip_address").nullable();
+            table.string("realm_id").nullable();
+            table.string("session_id").nullable();
+            table.big_integer("event_time").nullable();
+            table.string("type").nullable();
+            table.string("user_id").nullable();
+            table.text("details_json_long_value").nullable();
+            table.index(["realm_id", "event_time"]).name("idx_event_time");
+        })
+        .await
 }

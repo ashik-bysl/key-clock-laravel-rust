@@ -1,49 +1,25 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "user_entity" (
-  "id" varchar(36) PRIMARY KEY NOT NULL,
-  "email" varchar(255),
-  "email_constraint" varchar(255),
-  "email_verified" boolean NOT NULL DEFAULT false,
-  "enabled" boolean NOT NULL DEFAULT false,
-  "federation_link" varchar(255),
-  "first_name" varchar(255),
-  "last_name" varchar(255),
-  "realm_id" varchar(255),
-  "username" varchar(255),
-  "created_timestamp" bigint,
-  "service_account_client_link" varchar(255),
-  "not_before" integer NOT NULL DEFAULT 0
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE UNIQUE INDEX "uk_dykn684sl8up1crfei6eckhd7" ON "user_entity" ("realm_id", "email_constraint")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE UNIQUE INDEX "uk_ru8tt6t700s9v50bu18ws5ha6" ON "user_entity" ("realm_id", "username")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_user_email" ON "user_entity" USING BTREE ("email")"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_user_service_account" ON "user_entity" USING BTREE ("realm_id", "service_account_client_link")"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("user_entity", |table| {
+            table.string("id").length(36).primary();
+            table.string("email").nullable();
+            table.string("email_constraint").nullable();
+            table.boolean("email_verified").default(false);
+            table.boolean("enabled").default(false);
+            table.string("federation_link").nullable();
+            table.string("first_name").nullable();
+            table.string("last_name").nullable();
+            table.string("realm_id").nullable();
+            table.string("username").nullable();
+            table.big_integer("created_timestamp").nullable();
+            table.string("service_account_client_link").nullable();
+            table.integer("not_before").default(0);
+            table.unique(["realm_id", "email_constraint"]).name("uk_dykn684sl8up1crfei6eckhd7");
+            table.unique(["realm_id", "username"]).name("uk_ru8tt6t700s9v50bu18ws5ha6");
+            table.index(["email"]).name("idx_user_email");
+            table.index(["realm_id", "service_account_client_link"]).name("idx_user_service_account");
+        })
+        .await
 }

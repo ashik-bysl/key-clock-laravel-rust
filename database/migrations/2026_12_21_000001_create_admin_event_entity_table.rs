@@ -1,30 +1,21 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        r#"CREATE TABLE "admin_event_entity" (
-  "id" varchar(36) PRIMARY KEY NOT NULL,
-  "admin_event_time" bigint,
-  "realm_id" varchar(255),
-  "operation_type" varchar(255),
-  "auth_realm_id" varchar(255),
-  "auth_client_id" varchar(255),
-  "auth_user_id" varchar(255),
-  "ip_address" varchar(255),
-  "resource_path" varchar(2550),
-  "representation" text,
-  "error" varchar(255),
-  "resource_type" varchar(64)
-)"#,
-    )
-    .statement()
-    .await?;
-
-    tx.query(
-        r#"CREATE INDEX "idx_admin_event_time" ON "admin_event_entity" USING BTREE ("realm_id", "admin_event_time")"#,
-    )
-    .statement()
-    .await?;
-
-    Ok(())
+    tx.schema()
+        .create("admin_event_entity", |table| {
+            table.string("id").length(36).primary();
+            table.big_integer("admin_event_time").nullable();
+            table.string("realm_id").nullable();
+            table.string("operation_type").nullable();
+            table.string("auth_realm_id").nullable();
+            table.string("auth_client_id").nullable();
+            table.string("auth_user_id").nullable();
+            table.string("ip_address").nullable();
+            table.string("resource_path").length(2550).nullable();
+            table.text("representation").nullable();
+            table.string("error").nullable();
+            table.string("resource_type").length(64).nullable();
+            table.index(["realm_id", "admin_event_time"]).name("idx_admin_event_time");
+        })
+        .await
 }
