@@ -6,7 +6,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("id");
             table.string("author");
             table.string("filename");
-            table.date_time("dateexecuted");
+            table.timestamp("dateexecuted");
             table.integer("orderexecuted");
             table.string("exectype").length(10);
             table.string("md5sum").length(35).nullable();

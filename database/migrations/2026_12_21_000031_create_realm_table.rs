@@ -14,7 +14,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.boolean("events_enabled").default(false);
             table.big_integer("events_expiration").nullable();
             table.string("login_theme").nullable();
-            table.string("name").nullable().unique();
+            table.string("name").nullable();
+            table.unique(["name"]).name("realm_name_key");
             table.integer("not_before").nullable();
             table.string("password_policy").length(2550).nullable();
             table.boolean("registration_allowed").default(false);
