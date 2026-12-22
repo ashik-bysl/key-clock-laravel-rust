@@ -5,7 +5,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .create("databasechangeloglock", |table| {
             table.integer("id").primary();
             table.boolean("locked");
-            table.date_time("lockgranted").nullable();
+            table.timestamp("lockgranted").nullable();
             table.string("lockedby").nullable();
         })
         .await
