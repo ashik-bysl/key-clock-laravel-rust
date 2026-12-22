@@ -44,7 +44,7 @@ The system SHALL generate a new key pair and certificate, store them, and return
 ### Requirement: Upload a client certificate with key
 `POST /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/upload`
 
-The system SHALL store the uploaded certificate or key under the attribute and return the key info.
+The system SHALL store the uploaded file under the attribute and return the key info. OpenAPI summarises this path as "Upload only certificate, not private key", the same as `upload-certificate`; this spec makes no claim about private keys on this path.
 
 #### Scenario: Success
 - **WHEN** a caller uploads a valid file
@@ -58,12 +58,3 @@ The system SHALL store the uploaded certificate without a private key and return
 #### Scenario: Success
 - **WHEN** a caller uploads a valid certificate
 - **THEN** the response is 200 with the key info
-
-### Requirement: Upload an identity provider certificate
-`POST /admin/realms/{realm}/identity-provider/upload-certificate`
-
-The system SHALL read an uploaded certificate, prepare the JWKS or public key, and return the config values to store on an identity provider.
-
-#### Scenario: Success
-- **WHEN** a caller uploads a valid file
-- **THEN** the response is 200 with the prepared values

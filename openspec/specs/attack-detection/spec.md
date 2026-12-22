@@ -1,7 +1,7 @@
 # attack-detection Specification
 
 ## Purpose
-Inspect and clear brute-force login failure records. Backed by login failure data of `src/models/user_entity.rs` users.
+Inspect and clear brute-force login failure records. Backed by table `username_login_failure` (migration `2026_12_21_000091`); no model exists for it yet. Users come from `src/models/user_entity.rs`.
 
 ## Requirements
 

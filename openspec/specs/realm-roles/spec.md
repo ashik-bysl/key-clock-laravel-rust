@@ -206,7 +206,7 @@ The system SHALL return the children that are realm roles.
 ### Requirement: List groups with a realm role
 `GET /admin/realms/{realm}/roles/{role-name}/groups`
 
-The system SHALL return the groups that have the role, paged by `first` and `max`.
+The system SHALL return the groups that have the role, paged by `first` and `max`. With `briefRepresentation=true` it SHALL return a reduced form.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -227,7 +227,7 @@ The system SHALL return the groups that have the role, paged by `first` and `max
 ### Requirement: List users with a realm role
 `GET /admin/realms/{realm}/roles/{role-name}/users`
 
-The system SHALL return the users that have the role, paged by `first` and `max`.
+The system SHALL return the users that have the role, paged by `first` and `max`. With `briefRepresentation=true` it SHALL return a reduced form.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request

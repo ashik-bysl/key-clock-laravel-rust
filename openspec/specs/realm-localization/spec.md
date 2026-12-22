@@ -1,7 +1,7 @@
 # realm-localization Specification
 
 ## Purpose
-Manage per-locale message overrides of a realm. No model exists yet for realm localization texts.
+Manage per-locale message overrides of a realm. No model exists yet; table `realm_localizations` (migration `2026_12_21_000049`).
 
 ## Requirements
 

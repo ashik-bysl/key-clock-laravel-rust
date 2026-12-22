@@ -1,9 +1,11 @@
 # workflows Specification
 
 ## Purpose
-Define and manage realm workflows: named, ordered steps that run on a trigger for a resource. No model exists yet for workflows.
+Define and manage realm workflows: named, ordered steps that run on a trigger for a resource. No table or model for workflows exists yet.
 
 ## Requirements
+
+Note: OpenAPI lists only 400 for failures on these operations. Scenarios use 400 to follow that contract. A real implementation may prefer 404 for an unknown id; if so, update `openapi.yaml` and this spec together.
 
 ### Requirement: List workflows
 `GET /admin/realms/{realm}/workflows`

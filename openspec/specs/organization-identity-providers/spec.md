@@ -1,7 +1,7 @@
 # organization-identity-providers Specification
 
 ## Purpose
-Link realm identity providers to an organization. Backed by `src/models/identity_provider.rs`. No organization model exists yet.
+Link realm identity providers to an organization. Backed by `src/models/identity_provider.rs`. No table or model for organizations exists yet.
 
 ## Requirements
 

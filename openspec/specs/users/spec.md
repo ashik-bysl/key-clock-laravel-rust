@@ -29,7 +29,7 @@ The system SHALL return users of the realm filtered by `username`, `email`, `fir
 ### Requirement: Count users
 `GET /admin/realms/{realm}/users/count`
 
-The system SHALL return the number of users matching the same filters as the list.
+The system SHALL return the number of users matching the same filters as the list. Filters are `search`, `q`, `username`, `email`, `firstName`, `lastName`, `enabled`, `emailVerified`, `exact`, `idpAlias`, `idpUserId`, `createdAfter`, `createdBefore`.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -53,7 +53,7 @@ The system SHALL create a user from a user representation. The username MUST be 
 - **THEN** the response is 400
 
 #### Scenario: Duplicate user
-- **WHEN** the username or email is already used
+- **WHEN** the username is already used, or the email is already used while the realm disallows duplicate emails
 - **THEN** the response is 409
 
 #### Scenario: Server failure

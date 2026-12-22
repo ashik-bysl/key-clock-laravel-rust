@@ -1,14 +1,14 @@
 # organization-groups Specification
 
 ## Purpose
-Manage groups inside an organization and their members. Backed by `src/models/keycloak_group.rs`. No organization model exists yet.
+Manage groups inside an organization and their members. Backed by `src/models/keycloak_group.rs`. No table or model for organizations exists yet.
 
 ## Requirements
 
 ### Requirement: List organization groups
 `GET /admin/realms/{realm}/organizations/{org-id}/groups`
 
-The system SHALL return the organization's group hierarchy, filtered by `search`, `exact`, or `q`, paged by `first` and `max`.
+The system SHALL return the organization's group hierarchy, filtered by `search`, `exact`, or `q`, paged by `first` and `max`. With `briefRepresentation=true` it SHALL return a reduced form. `populateHierarchy` and `subGroupsCount` SHALL control hierarchy and counts.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -58,7 +58,7 @@ The system SHALL create a top-level group, or move an existing group to the top 
 ### Requirement: Get an organization group by path
 `GET /admin/realms/{realm}/organizations/{org-id}/groups/group-by-path/{path}`
 
-The system SHALL return the group at the path. The path MAY contain slashes.
+The system SHALL return the group at the path. The path MAY contain slashes. With `briefRepresentation=true` it SHALL return a reduced form. `subGroupsCount` SHALL control the subgroup count field.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -126,7 +126,7 @@ The system SHALL delete the group and its subgroups.
 ### Requirement: List organization subgroups
 `GET /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}/children`
 
-The system SHALL return the group's direct subgroups, filtered by `search` or `exact`, paged by `first` and `max`.
+The system SHALL return the group's direct subgroups, filtered by `search` or `exact`, paged by `first` and `max`. `subGroupsCount` SHALL control the subgroup count field.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -176,7 +176,7 @@ The system SHALL create a subgroup, or move an existing group under this group w
 ### Requirement: List organization group members
 `GET /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}/members`
 
-The system SHALL return the users in the group, paged by `first` and `max`.
+The system SHALL return the users in the group, paged by `first` and `max`. With `briefRepresentation=true` it SHALL return a reduced form.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request

@@ -127,3 +127,12 @@ The system SHALL return the factory description for the provider type, such as `
 #### Scenario: Success
 - **WHEN** a caller passes a known provider id
 - **THEN** the response is 200 with the factory
+
+### Requirement: Upload an identity provider certificate
+`POST /admin/realms/{realm}/identity-provider/upload-certificate`
+
+The system SHALL read an uploaded certificate, prepare the JWKS or public key, and return the config values to store on an identity provider.
+
+#### Scenario: Success
+- **WHEN** a caller uploads a valid file
+- **THEN** the response is 200 with the prepared values

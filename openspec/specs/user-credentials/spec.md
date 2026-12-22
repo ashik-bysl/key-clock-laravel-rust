@@ -161,7 +161,7 @@ The system SHALL set a new password from the credential in the body. The passwor
 ### Requirement: Send a reset-password email
 `PUT /admin/realms/{realm}/users/{user-id}/reset-password-email`
 
-The system SHALL email the user a link to reset their password.
+The system SHALL email the user a link to reset their password. `client_id` and `redirect_uri` SHALL tune the link.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -186,7 +186,7 @@ The system SHALL email the user a link to reset their password.
 ### Requirement: Send a verify-email email
 `PUT /admin/realms/{realm}/users/{user-id}/send-verify-email`
 
-The system SHALL email the user a link to verify their address.
+The system SHALL email the user a link to verify their address. `client_id`, `redirect_uri`, and `lifespan` SHALL tune the link.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request

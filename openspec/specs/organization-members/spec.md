@@ -1,14 +1,14 @@
 # organization-members Specification
 
 ## Purpose
-Manage members of an organization and invite users to it. Backed by `src/models/user_entity.rs`. No organization model exists yet.
+Manage members of an organization and invite users to it. Backed by `src/models/user_entity.rs`. No table or model for organizations exists yet.
 
 ## Requirements
 
 ### Requirement: List organization members
 `GET /admin/realms/{realm}/organizations/{org-id}/members`
 
-The system SHALL return members filtered by `search`, `exact`, or `membershipType`, paged by `first` and `max`.
+The system SHALL return members filtered by `search`, `exact`, or `membershipType`, paged by `first` and `max`. With `briefRepresentation=true` it SHALL return a reduced form.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -84,7 +84,7 @@ The system SHALL email an existing user an invitation to join. `client_id` SHALL
 ### Requirement: Invite a user by email
 `POST /admin/realms/{realm}/organizations/{org-id}/members/invite-user`
 
-The system SHALL invite an existing user or send a registration link to a new email address.
+The system SHALL invite an existing user or send a registration link to a new email address. `client_id` SHALL pick the client for the link.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -143,7 +143,7 @@ The system SHALL remove the user from the organization.
 ### Requirement: List organization groups of a member
 `GET /admin/realms/{realm}/organizations/{org-id}/members/{member-id}/groups`
 
-The system SHALL return the organization groups the member belongs to, filtered by `search`, paged by `first` and `max`.
+The system SHALL return the organization groups the member belongs to, filtered by `search`, paged by `first` and `max`. With `briefRepresentation=true` it SHALL return a reduced form.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -181,7 +181,7 @@ The system SHALL set the member's membership type from the body.
 ### Requirement: List organizations of a member
 `GET /admin/realms/{realm}/organizations/{org-id}/members/{member-id}/organizations`
 
-The system SHALL return the organizations the member belongs to.
+The system SHALL return the organizations the member belongs to. With `briefRepresentation=true` it SHALL return a reduced form.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request

@@ -1,7 +1,7 @@
 # user-sessions-and-links Specification
 
 ## Purpose
-Manage a user's sessions, consents, group membership, and federated identity links, and impersonate or log out the user. Backed by `src/models/user_session.rs`, `src/models/user_consent.rs`, `src/models/federated_user.rs`, `src/models/keycloak_group.rs`.
+Manage a user's sessions, consents, group membership, and federated identity links, and impersonate or log out the user. Backed by `src/models/user_session.rs`, `src/models/user_consent.rs`, `src/models/keycloak_group.rs`. Federated identity requirements use table `federated_identity` (migration `2026_12_21_000072`); no model exists for it yet.
 
 ## Requirements
 
@@ -98,7 +98,7 @@ The system SHALL remove the user's link to the provider.
 ### Requirement: List user groups
 `GET /admin/realms/{realm}/users/{user-id}/groups`
 
-The system SHALL return the groups the user belongs to, filtered by `search`, paged by `first` and `max`.
+The system SHALL return the groups the user belongs to, filtered by `search`, paged by `first` and `max`. With `briefRepresentation=true` it SHALL return a reduced form.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request

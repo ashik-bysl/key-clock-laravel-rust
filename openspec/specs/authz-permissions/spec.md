@@ -60,7 +60,7 @@ The system SHALL return the permission provider types available.
 ### Requirement: Search permissions by name
 `GET /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/search`
 
-The system SHALL return the permission whose name matches `name`.
+The system SHALL return the permission whose name matches `name`. `fields` SHALL pick the fields returned.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request

@@ -1,14 +1,14 @@
 # organizations Specification
 
 ## Purpose
-Create, find, read, change, and delete organizations of a realm. No organization model exists yet.
+Create, find, read, change, and delete organizations of a realm. No table or model for organizations exists yet.
 
 ## Requirements
 
 ### Requirement: List organizations
 `GET /admin/realms/{realm}/organizations`
 
-The system SHALL return organizations filtered by `search`, `exact`, `q` (attribute query), or `identityProvider`, paged by `first` and `max`.
+The system SHALL return organizations filtered by `search`, `exact`, `q` (attribute query), or `identityProvider`, paged by `first` and `max`. With `briefRepresentation=true` it SHALL return a reduced form.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -50,7 +50,7 @@ The system SHALL create an organization. Its name and alias MUST be unique in th
 ### Requirement: Count organizations
 `GET /admin/realms/{realm}/organizations/count`
 
-The system SHALL return the number of organizations matching the same filters as the list.
+The system SHALL return the number of organizations matching the same filters as the list. Filters are `search`, `exact`, `q`, and `identityProvider`.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request

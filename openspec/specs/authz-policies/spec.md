@@ -5,14 +5,14 @@ Manage policies of a client's resource server and evaluate them. Backed by `src/
 
 ## Requirements
 
-### Requirement: List policys
+### Requirement: List policies
 `GET /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/policy`
 
-The system SHALL return policys filtered by `name`, `type`, `owner`, `resource`, `scope`, `policyId`, `resourceType`, or `permission`, paged by `first` and `max`. `fields` SHALL pick the fields returned.
+The system SHALL return policies filtered by `name`, `type`, `owner`, `resource`, `scope`, `policyId`, `resourceType`, or `permission`, paged by `first` and `max`. `fields` SHALL pick the fields returned.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
-- **THEN** the response is 200 with the policys
+- **THEN** the response is 200 with the policies
 
 #### Scenario: Paging
 - **WHEN** a caller passes `first=0&max=5`
@@ -31,10 +31,10 @@ The system SHALL create a policy from the representation.
 - **WHEN** a permitted caller sends a valid request
 - **THEN** the response is 201 and the policy exists
 
-### Requirement: Evaluate policys
+### Requirement: Evaluate policies
 `POST /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/policy/evaluate`
 
-The system SHALL evaluate policys for the identity, resources, and scopes in the body and return the decision, without changing data.
+The system SHALL evaluate policies for the identity, resources, and scopes in the body and return the decision, without changing data.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
@@ -57,10 +57,10 @@ The system SHALL return the policy provider types available.
 - **WHEN** a permitted caller sends a valid request
 - **THEN** the response is 200 with the providers
 
-### Requirement: Search policys by name
+### Requirement: Search policies by name
 `GET /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/policy/search`
 
-The system SHALL return the policy whose name matches `name`.
+The system SHALL return the policy whose name matches `name`. `fields` SHALL pick the fields returned.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request

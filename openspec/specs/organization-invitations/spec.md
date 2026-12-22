@@ -1,7 +1,7 @@
 # organization-invitations Specification
 
 ## Purpose
-Read, resend, and delete organization invitations. No organization model exists yet.
+Read, resend, and delete organization invitations. No table or model for organizations exists yet.
 
 ## Requirements
 
