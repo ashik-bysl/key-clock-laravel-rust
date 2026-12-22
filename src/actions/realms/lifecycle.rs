@@ -174,6 +174,36 @@ pub async fn purge_sessions(realm_id: &str) -> laravel::Result<()> {
     purge("user_session", "realm_id", realm_id).await
 }
 
+/// Removes one session of the realm. Returns false when the realm has no such session.
+pub async fn remove_session(realm_id: &str, session_id: &str, offline: bool) -> laravel::Result<bool> {
+    let (table, column) = if offline {
+        ("offline_user_session", "user_session_id")
+    } else {
+        ("user_session", "id")
+    };
+
+    let owned = db::table(table)
+        .filter(col(column).eq(session_id))
+        .filter(col("realm_id").eq(realm_id))
+        .exists()
+        .await?;
+
+    if !owned {
+        return Ok(false);
+    }
+
+    if offline {
+        db::table("offline_client_session")
+            .filter(col("user_session_id").eq(session_id))
+            .delete()
+            .await?;
+    }
+
+    purge(table, column, session_id).await?;
+
+    Ok(true)
+}
+
 pub async fn delete_realm(realm_id: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
         purge_sessions(realm_id).await?;

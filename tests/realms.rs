@@ -634,3 +634,146 @@ async fn master_cannot_be_deleted(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+async fn count_where(table: &str, column: &str, value: &str) -> laravel::Result<u64> {
+    db::table(table).filter(db::col(column).eq(value)).count().await
+}
+
+#[laravel::test]
+async fn logout_all_and_session_removal_require_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.post("/admin/realms/master/logout-all").await.assert_status(401);
+    app.delete("/admin/realms/master/sessions/x").await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn logout_all_removes_every_session_of_the_realm(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = populate("acme").await?;
+    let other = populate("other").await?;
+
+    let response = app.post("/admin/realms/acme/logout-all").token(&token).await;
+    response.assert_status(200);
+    response.assert_json(json!({}));
+
+    for table in ["user_session", "offline_user_session", "client_session"] {
+        assert_eq!(count_where(table, "realm_id", &acme.id).await?, 0, "{table} of acme");
+        assert_eq!(count_where(table, "realm_id", &other.id).await?, 1, "{table} of other");
+    }
+    assert_eq!(
+        count_where("offline_client_session", "user_session_id", "offline-acme").await?,
+        0
+    );
+    assert_eq!(
+        count_where("offline_client_session", "user_session_id", "offline-other").await?,
+        1
+    );
+    app.get("/admin/realms/acme").token(&token).await.assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn logout_all_on_an_unknown_realm_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+
+    app.post("/admin/realms/nope/logout-all")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_removes_one_session(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = populate("acme").await?;
+    create!(UserSession {
+        id: "second",
+        realm_id: acme.id.clone(),
+        user_id: "user-acme"
+    })
+    .await?;
+
+    app.delete("/admin/realms/acme/sessions/second")
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    assert_eq!(count_where("user_session", "id", "second").await?, 0);
+    assert_eq!(count_where("user_session", "id", "session-acme").await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_offline_session_needs_is_offline(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    populate("acme").await?;
+
+    app.delete("/admin/realms/acme/sessions/offline-acme")
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete("/admin/realms/acme/sessions/offline-acme?isOffline=true")
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    assert_eq!(
+        count_where("offline_user_session", "user_session_id", "offline-acme").await?,
+        0
+    );
+    assert_eq!(
+        count_where("offline_client_session", "user_session_id", "offline-acme").await?,
+        0
+    );
+    assert_eq!(count_where("user_session", "id", "session-acme").await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unknown_session_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    app.delete("/admin/realms/acme/sessions/nope")
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete("/admin/realms/nope/sessions/x")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_session_of_another_realm_is_not_removed(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    populate("acme").await?;
+    populate("other").await?;
+
+    app.delete("/admin/realms/acme/sessions/session-other")
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete("/admin/realms/acme/sessions/offline-other?isOffline=true")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    assert_eq!(count_where("user_session", "id", "session-other").await?, 1);
+    assert_eq!(
+        count_where("offline_user_session", "user_session_id", "offline-other").await?,
+        1
+    );
+
+    Ok(())
+}
