@@ -22,6 +22,14 @@ The system SHALL return clients of the realm, filtered by `clientId`, `search`, 
 - **WHEN** no client matches
 - **THEN** the response is 200 with an empty list
 
+#### Scenario: Unparsable filter
+- **WHEN** a `q` pair is not `key:value`, or a filter holds a NUL
+- **THEN** the response is 400
+
+#### Scenario: Unknown realm
+- **WHEN** the realm does not exist
+- **THEN** the response is 404
+
 #### Scenario: Viewable only
 - **WHEN** `viewableOnly=true` and the caller can view some clients
 - **THEN** the response is 200 with only those clients
@@ -39,6 +47,14 @@ The system SHALL create a client from a client representation. The `clientId` MU
 - **WHEN** the `clientId` is already used
 - **THEN** the response is 409 and nothing is created
 
+#### Scenario: Invalid body
+- **WHEN** a value is too long, holds a NUL, or has the wrong type
+- **THEN** the response is 400 with an `errorMessage` and nothing is created
+
+#### Scenario: Secret by client type
+- **WHEN** a confidential client is created without a secret
+- **THEN** a 32-character secret is generated; public and bearer-only clients have none
+
 ### Requirement: Get a client
 `GET /admin/realms/{realm}/clients/{client-uuid}`
 
@@ -47,6 +63,10 @@ The system SHALL return the representation of the client.
 #### Scenario: Success
 - **WHEN** a caller gets an existing client
 - **THEN** the response is 200 with the client
+
+#### Scenario: Client of another realm
+- **WHEN** the client belongs to a different realm
+- **THEN** the response is 404 with `Client not found.`
 
 ### Requirement: Update a client
 `PUT /admin/realms/{realm}/clients/{client-uuid}`
@@ -65,6 +85,10 @@ The system SHALL update the client from the representation.
 - **WHEN** the new `clientId` belongs to another client
 - **THEN** the response is 409
 
+#### Scenario: Secret ignored
+- **WHEN** the body carries a `secret`
+- **THEN** the stored secret does not change
+
 ### Requirement: Delete a client
 `DELETE /admin/realms/{realm}/clients/{client-uuid}`
 
@@ -73,6 +97,14 @@ The system SHALL delete the client.
 #### Scenario: Success
 - **WHEN** a caller deletes an existing client
 - **THEN** the response is 204 and the client no longer exists
+
+#### Scenario: Protected client
+- **WHEN** the client is `admin-cli` of the master realm
+- **THEN** the response is 400 and the client remains
+
+#### Scenario: Client of another realm
+- **WHEN** the client belongs to a different realm
+- **THEN** the response is 404
 
 ### Requirement: Get the service account user
 `GET /admin/realms/{realm}/clients/{client-uuid}/service-account-user`
