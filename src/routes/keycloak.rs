@@ -28,6 +28,8 @@ pub fn routes(route: &mut Router) {
             route.get("/realms/{realm}/users", users::index);
             route.post("/realms/{realm}/users", users::store);
             route.get("/realms/{realm}/users/count", users::count);
+            route.get("/realms/{realm}/groups", groups::index);
+            route.get("/realms/{realm}/groups/count", groups::count);
             route.get("/realms/{realm}/groups/{group-id}", groups::show);
             route.get("/realms/{realm}/clients", clients::index);
             route.post("/realms/{realm}/clients", clients::store);

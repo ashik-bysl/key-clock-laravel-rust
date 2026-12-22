@@ -154,3 +154,226 @@ async fn paths_escape_slashes(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+async fn names(app: &Application, token: &str, path: &str) -> Vec<String> {
+    let response = app.get(path).token(token).await;
+    response.assert_status(200);
+
+    response
+        .json()
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|group| group["name"].as_str().expect("a name").to_string())
+        .collect()
+}
+
+#[laravel::test]
+async fn listing_and_counting_groups_require_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.get("/admin/realms/master/groups").await.assert_status(401);
+    app.get("/admin/realms/master/groups/count").await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_lists_top_level_groups(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    group_row(&acme, "g2", "zed", TOP).await?;
+    group_row(&acme, "g1", "amy", TOP).await?;
+    group_row(&acme, "g3", "kid", "g1").await?;
+    group_row(&acme, "g4", "grandkid", "g3").await?;
+    group_row(&other, "g5", "intruder", TOP).await?;
+
+    assert_eq!(names(&app, &token, "/admin/realms/acme/groups").await, ["amy", "zed"]);
+
+    let nested = app.get("/admin/realms/acme/groups").token(&token).await.json();
+    assert_eq!(nested[0]["subGroupCount"], 1);
+    assert_eq!(nested[0]["subGroups"][0]["name"], "kid");
+    assert_eq!(nested[0]["subGroups"][0]["subGroups"][0]["name"], "grandkid");
+    assert_eq!(nested[0]["subGroups"][0]["path"], "/amy/kid");
+    assert!(nested[1].get("subGroups").is_none() || nested[1]["subGroups"] == json!([]));
+
+    let flat = app
+        .get("/admin/realms/acme/groups?populateHierarchy=false")
+        .token(&token)
+        .await
+        .json();
+    assert!(flat[0].get("subGroups").is_none());
+    assert_eq!(flat[0]["subGroupCount"], 1);
+
+    let uncounted = app
+        .get("/admin/realms/acme/groups?subGroupsCount=false")
+        .token(&token)
+        .await
+        .json();
+    assert!(uncounted[0].get("subGroupCount").is_none());
+
+    app.get("/admin/realms/nope/groups")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn brief_and_full_representations(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    group_row(&acme, "g1", "staff", TOP).await?;
+    group_attribute("g1", "region", "eu").await?;
+
+    let brief = app.get("/admin/realms/acme/groups").token(&token).await.json();
+    assert!(brief[0].get("attributes").is_none());
+    assert_eq!(brief[0]["path"], "/staff");
+
+    let full = app
+        .get("/admin/realms/acme/groups?briefRepresentation=false")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(full[0]["attributes"], json!({ "region": ["eu"] }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn search_exact_and_q_filters(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    group_row(&acme, "g1", "ops", TOP).await?;
+    group_row(&acme, "g2", "devops", "g1").await?;
+    group_row(&acme, "g3", "sales", TOP).await?;
+    group_attribute("g2", "team", "red").await?;
+    group_attribute("g2", "tier", "gold").await?;
+    group_attribute("g3", "team", "red").await?;
+    let list = |query: &str| format!("/admin/realms/acme/groups?{query}");
+
+    assert_eq!(names(&app, &token, &list("search=OPS")).await, ["devops", "ops"]);
+    assert_eq!(names(&app, &token, &list("search=ops&exact=true")).await, ["ops"]);
+    assert_eq!(
+        names(&app, &token, &list("exact=true&search=OPS")).await,
+        Vec::<String>::new()
+    );
+    assert_eq!(names(&app, &token, &list("q=team:red")).await, ["devops", "sales"]);
+    assert_eq!(names(&app, &token, &list("q=team:red%20tier:gold")).await, ["devops"]);
+    assert_eq!(names(&app, &token, &list("search=ops&q=team:red")).await, ["devops"]);
+
+    let found = app.get(list("search=devops")).token(&token).await.json();
+    assert_eq!(found[0]["path"], "/ops/devops");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unparsable_q_pair_is_a_400(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    for query in ["q=novalue", "q=:x"] {
+        let response = app
+            .get(format!("/admin/realms/acme/groups?{query}"))
+            .token(&token)
+            .await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string(), "{query}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn filters_treat_wildcards_as_text(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    for name in ["a_b", "axb", "100%"] {
+        group_row(&acme, &format!("id-{name}"), name, TOP).await?;
+    }
+    let list = |query: &str| format!("/admin/realms/acme/groups?{query}");
+
+    assert_eq!(names(&app, &token, &list("search=a_b")).await, ["a_b"]);
+    assert_eq!(names(&app, &token, &list("search=%25")).await, ["100%"]);
+    assert!(
+        names(&app, &token, &list("search=%27%20OR%201%3D1%20--"))
+            .await
+            .is_empty()
+    );
+    for query in ["search=a%00b", "q=k:a%00b"] {
+        app.get(list(query)).token(&token).await.assert_status(400);
+    }
+
+    app.get("/admin/realms/acme/groups/count?search=a%00b")
+        .token(&token)
+        .await
+        .assert_status(400);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn paging_values_are_bounded(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    for index in 0..1005 {
+        group_row(&acme, &format!("id-{index}"), &format!("g{index:04}"), TOP).await?;
+    }
+    let count = |query: &str| {
+        let path = format!("/admin/realms/acme/groups?{query}");
+        let app = &app;
+        let token = &token;
+        async move { names(app, token, &path).await.len() }
+    };
+
+    assert_eq!(count("first=1&max=2").await, 2);
+    assert_eq!(count("").await, 100);
+    assert_eq!(count("max=999999").await, 1000);
+    assert_eq!(count("max=0").await, 100);
+    assert_eq!(count("max=-5").await, 100);
+    assert_eq!(count("max=abc").await, 100);
+    assert_eq!(count("first=-1&max=3").await, 3);
+    assert_eq!(count("first=1003&max=10").await, 2);
+    assert_eq!(count("first=999999").await, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn count_matches_the_list(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    group_row(&acme, "g1", "ops", TOP).await?;
+    group_row(&acme, "g2", "devops", "g1").await?;
+    group_row(&acme, "g3", "sales", TOP).await?;
+    group_row(&other, "g4", "ops", TOP).await?;
+    let count = |query: &str| format!("/admin/realms/acme/groups/count{query}");
+
+    app.get(count(""))
+        .token(&token)
+        .await
+        .assert_status(200)
+        .assert_json(json!({ "count": 3 }));
+    app.get(count("?top=true"))
+        .token(&token)
+        .await
+        .assert_json(json!({ "count": 2 }));
+    app.get(count("?search=ops"))
+        .token(&token)
+        .await
+        .assert_json(json!({ "count": 2 }));
+    app.get(count("?top=true&search=ops"))
+        .token(&token)
+        .await
+        .assert_json(json!({ "count": 1 }));
+    app.get("/admin/realms/nope/groups/count")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
