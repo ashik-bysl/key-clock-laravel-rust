@@ -1,7 +1,9 @@
+use laravel::http::NoContent;
 use laravel::prelude::*;
 use serde_json::Value;
 
-use crate::actions::realms::lifecycle::{CreateOutcome, create_realm, realm_by_name};
+use crate::actions::auth::MASTER_REALM;
+use crate::actions::realms::lifecycle::{SaveOutcome, create_realm, realm_by_name, update_realm};
 use crate::actions::realms::representation::{realm_json, validate};
 use crate::http::admin_error::admin_error;
 use crate::models::Realm;
@@ -46,10 +48,40 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     };
 
     match create_realm(name, body.as_object().expect("validated as an object")).await? {
-        CreateOutcome::NameUsed => Ok(admin_error(409, &format!("Realm {name} already exists."))),
-        CreateOutcome::Created => Ok(String::new()
+        SaveOutcome::NameUsed => Ok(admin_error(409, &format!("Realm {name} already exists."))),
+        SaveOutcome::Saved => Ok(String::new()
             .with_status(201)
             .into_response()
             .with_header("Location", format!("{}/admin/realms/{name}", laravel::config().app.url))),
+    }
+}
+
+pub async fn update(Params(name): Params<String>, request: Request) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Ok(body) = request.json::<Value>() else {
+        return Ok(admin_error(400, "The body must be valid JSON."));
+    };
+
+    if let Err(message) = validate(&body) {
+        return Ok(admin_error(400, &message));
+    }
+
+    let body = body.as_object().expect("validated as an object");
+
+    if name == MASTER_REALM
+        && body
+            .get("realm")
+            .and_then(Value::as_str)
+            .is_some_and(|new| new != MASTER_REALM)
+    {
+        return Ok(admin_error(400, "The master realm cannot be renamed."));
+    }
+
+    match update_realm(&realm, body).await? {
+        SaveOutcome::NameUsed => Ok(admin_error(409, "A realm with that name already exists.")),
+        SaveOutcome::Saved => Ok(NoContent.into_response()),
     }
 }

@@ -321,3 +321,166 @@ async fn nested_collections_are_ignored_on_create(app: Application) -> laravel::
 
     Ok(())
 }
+
+#[laravel::test]
+async fn updating_a_realm_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.put("/admin/realms/master")
+        .json(json!({ "realm": "master" }))
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_updates_top_level_fields(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    app.put("/admin/realms/acme")
+        .token(&token)
+        .json(json!({ "realm": "acme", "accessTokenLifespan": 900, "bruteForceProtected": true, "attributes": { "k": "v" } }))
+        .await
+        .assert_status(204);
+
+    let body = app.get("/admin/realms/acme").token(&token).await.json();
+    assert_eq!(body["accessTokenLifespan"], 900);
+    assert_eq!(body["bruteForceProtected"], true);
+    assert_eq!(body["attributes"]["k"], "v");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn update_does_not_touch_fields_that_are_absent(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    attribute(&acme, "displayName", "Acme").await?;
+    app.put("/admin/realms/acme")
+        .token(&token)
+        .json(json!({ "accessTokenLifespan": 900 }))
+        .await
+        .assert_status(204);
+
+    app.put("/admin/realms/acme")
+        .token(&token)
+        .json(json!({ "verifyEmail": true }))
+        .await
+        .assert_status(204);
+
+    let body = app.get("/admin/realms/acme").token(&token).await.json();
+    assert_eq!(body["accessTokenLifespan"], 900);
+    assert_eq!(body["displayName"], "Acme");
+    assert_eq!(body["verifyEmail"], true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_rename_moves_the_realm_to_the_new_name(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    app.put("/admin/realms/acme")
+        .token(&token)
+        .json(json!({ "realm": "acme2" }))
+        .await
+        .assert_status(204);
+
+    app.get("/admin/realms/acme2").token(&token).await.assert_status(200);
+    app.get("/admin/realms/acme").token(&token).await.assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_rename_to_a_used_name_is_a_conflict(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    realm_row("other").await?;
+
+    app.put("/admin/realms/acme")
+        .token(&token)
+        .json(json!({ "realm": "other" }))
+        .await
+        .assert_status(409);
+
+    app.get("/admin/realms/acme").token(&token).await.assert_status(200);
+    app.get("/admin/realms/other").token(&token).await.assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn updating_an_unknown_realm_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+
+    app.put("/admin/realms/nope")
+        .token(&token)
+        .json(json!({ "enabled": true }))
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn master_cannot_be_renamed_or_deleted(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+
+    let response = app
+        .put("/admin/realms/master")
+        .token(&token)
+        .json(json!({ "realm": "x" }))
+        .await;
+    response.assert_status(400);
+    assert!(response.json()["errorMessage"].is_string());
+
+    app.get("/admin/whoami").token(&token).await.assert_status(200);
+    app.get("/admin/realms/master").token(&token).await.assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_update_bodies_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    for body in [json!([]), json!({ "enabled": "yes" }), json!({ "realm": "a/b" })] {
+        app.put("/admin/realms/acme")
+            .token(&token)
+            .json(body)
+            .await
+            .assert_status(400);
+    }
+    app.put("/admin/realms/acme")
+        .token(&token)
+        .body("not json")
+        .await
+        .assert_status(400);
+
+    let body = app.get("/admin/realms/acme").token(&token).await.json();
+    assert_eq!(body["enabled"], true);
+    assert_eq!(body["realm"], "acme");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nested_collections_are_ignored_on_update(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    app.put("/admin/realms/acme")
+        .token(&token)
+        .json(json!({ "users": [{ "username": "x" }], "roles": { "realm": [{ "name": "r" }] } }))
+        .await
+        .assert_status(204);
+
+    assert_eq!(UserEntity::query().count().await?, 1);
+
+    Ok(())
+}

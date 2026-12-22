@@ -18,5 +18,6 @@ pub fn routes(route: &mut Router) {
             route.get("/realms", realms::index);
             route.post("/realms", realms::store);
             route.get("/realms/{realm}", realms::show);
+            route.put("/realms/{realm}", realms::update);
         });
 }
