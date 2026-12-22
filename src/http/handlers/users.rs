@@ -1,8 +1,9 @@
+use laravel::http::NoContent;
 use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::actions::realms::lifecycle::realm_by_name;
-use crate::actions::users::lifecycle::{UserOutcome, create_user};
+use crate::actions::users::lifecycle::{UserOutcome, create_user, update_user};
 use crate::actions::users::lookup::user_in_realm;
 use crate::actions::users::representation::{user_json, username_of, validate};
 use crate::actions::users::search::{self, UserFilter};
@@ -128,6 +129,33 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
                 escape_segment(&realm_name)
             ),
         )),
+        UserOutcome::NameUsed => Ok(admin_error(409, "User exists with same username.")),
+        UserOutcome::EmailUsed => Ok(admin_error(409, "User exists with same email.")),
+    }
+}
+
+pub async fn update(
+    Params((realm_name, user_id)): Params<(String, String)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(user) = user_in_realm(&realm.id, &user_id).await? else {
+        return Ok(admin_error(404, "User not found."));
+    };
+
+    let Ok(body) = request.json::<Value>() else {
+        return Ok(admin_error(400, "The body must be valid JSON."));
+    };
+
+    if let Err(message) = validate(&body) {
+        return Ok(admin_error(400, &message));
+    }
+
+    match update_user(&realm, &user, body.as_object().expect("validated as an object")).await? {
+        UserOutcome::Saved(_) => Ok(NoContent.into_response()),
         UserOutcome::NameUsed => Ok(admin_error(409, "User exists with same username.")),
         UserOutcome::EmailUsed => Ok(admin_error(409, "User exists with same email.")),
     }

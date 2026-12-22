@@ -709,3 +709,196 @@ async fn creating_a_user_in_an_unknown_realm_is_a_404(app: Application) -> larav
 
     Ok(())
 }
+
+fn user_path(realm: &str, id: &str) -> String {
+    format!("/admin/realms/{realm}/users/{id}")
+}
+
+#[laravel::test]
+async fn updating_a_user_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.put("/admin/realms/master/users/x")
+        .json(json!({}))
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_updates_a_user(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    person(&acme, "jo", "jo@example.com", "Jo", "Doe").await?;
+
+    app.put(user_path("acme", "id-jo"))
+        .token(&token)
+        .json(json!({
+            "firstName": "Joanna", "email": "Joanna@Example.com", "enabled": false, "emailVerified": true,
+            "createdTimestamp": 5, "id": "other-id"
+        }))
+        .await
+        .assert_status(204);
+
+    let body = app.get(user_path("acme", "id-jo")).token(&token).await.json();
+    assert_eq!(body["id"], "id-jo");
+    assert_eq!(body["firstName"], "Joanna");
+    assert_eq!(body["email"], "joanna@example.com");
+    assert_eq!(body["lastName"], "Doe");
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["emailVerified"], true);
+    assert_ne!(body["createdTimestamp"], 5);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn attributes_present_replace_the_whole_map(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+    attribute("u1", "a", "1").await?;
+
+    app.put(user_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "firstName": "Jo" }))
+        .await
+        .assert_status(204);
+    let body = app.get(user_path("acme", "u1")).token(&token).await.json();
+    assert_eq!(body["attributes"]["a"], json!(["1"]));
+
+    app.put(user_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "attributes": { "b": ["y", "z"] } }))
+        .await
+        .assert_status(204);
+    let body = app.get(user_path("acme", "u1")).token(&token).await.json();
+    assert!(body["attributes"].get("a").is_none());
+    assert_eq!(body["attributes"]["b"].as_array().expect("two values").len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_rename_changes_the_username_and_keeps_the_id(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+
+    app.put(user_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "username": "Joey" }))
+        .await
+        .assert_status(204);
+
+    let body = app.get(user_path("acme", "u1")).token(&token).await.json();
+    assert_eq!(body["username"], "joey");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_rename_to_a_used_name_or_email_is_a_conflict(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    person(&acme, "jo", "jo@example.com", "Jo", "A").await?;
+    person(&acme, "amy", "amy@example.com", "Amy", "B").await?;
+
+    app.put(user_path("acme", "id-amy"))
+        .token(&token)
+        .json(json!({ "username": "JO" }))
+        .await
+        .assert_status(409);
+    app.put(user_path("acme", "id-amy"))
+        .token(&token)
+        .json(json!({ "email": "jo@example.com" }))
+        .await
+        .assert_status(409);
+
+    let body = app.get(user_path("acme", "id-amy")).token(&token).await.json();
+    assert_eq!(body["username"], "amy");
+    assert_eq!(body["email"], "amy@example.com");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_user_keeping_its_own_name_and_email_is_not_a_conflict(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    person(&acme, "jo", "jo@example.com", "Jo", "A").await?;
+
+    app.put(user_path("acme", "id-jo"))
+        .token(&token)
+        .json(json!({ "username": "jo", "email": "jo@example.com", "firstName": "J" }))
+        .await
+        .assert_status(204);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_update_bodies_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    person(&acme, "jo", "jo@example.com", "Jo", "A").await?;
+    let long = "a".repeat(256);
+
+    for body in [
+        json!([]),
+        json!({ "username": long }),
+        json!({ "enabled": "yes" }),
+        json!({ "email": "nope" }),
+        json!({ "lastName": "a\u{0}b" }),
+        json!({ "attributes": { "k": { "x": 1 } } }),
+    ] {
+        let response = app
+            .put(user_path("acme", "id-jo"))
+            .token(&token)
+            .json(body.clone())
+            .await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string(), "no message for {body}");
+    }
+    app.put(user_path("acme", "id-jo"))
+        .token(&token)
+        .body("not json")
+        .await
+        .assert_status(400);
+
+    let body = app.get(user_path("acme", "id-jo")).token(&token).await.json();
+    assert_eq!(body["username"], "jo");
+    assert_eq!(body["enabled"], true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn updating_a_user_of_another_realm_or_an_unknown_user_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    user_row(&other, "u1", "jo").await?;
+
+    app.put(user_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "firstName": "Hacked" }))
+        .await
+        .assert_status(404);
+    app.put(user_path("acme", "nope"))
+        .token(&token)
+        .json(json!({}))
+        .await
+        .assert_status(404);
+    app.put(user_path("nope", "u1"))
+        .token(&token)
+        .json(json!({}))
+        .await
+        .assert_status(404);
+
+    let body = app.get(user_path("other", "u1")).token(&token).await.json();
+    assert!(body.get("firstName").is_none());
+
+    Ok(())
+}

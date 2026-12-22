@@ -16,7 +16,7 @@ pub async fn create_user(realm: &Realm, body: &Map<String, Value>) -> laravel::R
     let username = username_of(body).expect("validated and required");
     let email = email_of(body);
 
-    if let Some(taken) = taken(realm, None, &username, email.as_deref()).await? {
+    if let Some(taken) = taken(realm, None, Some(username.as_str()), email.as_deref()).await? {
         return Ok(taken);
     }
 
@@ -65,9 +65,9 @@ pub async fn create_user(realm: &Realm, body: &Map<String, Value>) -> laravel::R
 
     match saved {
         Ok(id) => Ok(UserOutcome::Saved(id)),
-        Err(error) if db::is_unique_violation(&error) => {
-            taken(realm, None, &username, email.as_deref()).await?.ok_or(error)
-        }
+        Err(error) if db::is_unique_violation(&error) => taken(realm, None, Some(username.as_str()), email.as_deref())
+            .await?
+            .ok_or(error),
         Err(error) => Err(error),
     }
 }
@@ -76,7 +76,7 @@ pub async fn create_user(realm: &Realm, body: &Map<String, Value>) -> laravel::R
 pub async fn taken(
     realm: &Realm,
     own_id: Option<&str>,
-    username: &str,
+    username: Option<&str>,
     email: Option<&str>,
 ) -> laravel::Result<Option<UserOutcome>> {
     let others = |query: db::Builder| match own_id {
@@ -84,14 +84,16 @@ pub async fn taken(
         None => query,
     };
 
-    let same_name = others(
-        db::table("user_entity")
-            .filter(col("realm_id").eq(realm.id.as_str()))
-            .filter(col("username").eq(username)),
-    );
+    if let Some(username) = username {
+        let same_name = others(
+            db::table("user_entity")
+                .filter(col("realm_id").eq(realm.id.as_str()))
+                .filter(col("username").eq(username)),
+        );
 
-    if same_name.exists().await? {
-        return Ok(Some(UserOutcome::NameUsed));
+        if same_name.exists().await? {
+            return Ok(Some(UserOutcome::NameUsed));
+        }
     }
 
     if let Some(email) = email.filter(|_| !realm.duplicate_emails_allowed) {
@@ -146,4 +148,74 @@ pub async fn require_password_change(user_id: &str, temporary: bool) -> laravel:
     }
 
     Ok(())
+}
+
+pub async fn update_user(realm: &Realm, user: &UserEntity, body: &Map<String, Value>) -> laravel::Result<UserOutcome> {
+    let username = username_of(body);
+    let email = email_of(body);
+
+    let new_username = username
+        .as_deref()
+        .filter(|name| Some(*name) != user.username.as_deref());
+    let new_email = email
+        .as_deref()
+        .filter(|address| Some(*address) != user.email.as_deref());
+
+    if let Some(taken) = taken(realm, Some(&user.id), new_username, new_email).await?
+        && (new_username.is_some() || new_email.is_some())
+    {
+        return Ok(taken);
+    }
+
+    let saved = db::transaction(async |_| {
+        let row = || db::table("user_entity").filter(col("id").eq(user.id.as_str()));
+
+        if let Some(name) = new_username {
+            row().update(values! { username: name }).await?;
+        }
+
+        if let Some(address) = new_email {
+            let constraint = if realm.duplicate_emails_allowed {
+                uuid::Uuid::new_v4().to_string()
+            } else {
+                address.to_string()
+            };
+
+            row()
+                .update(values! { email: address, email_constraint: constraint })
+                .await?;
+        }
+
+        for (key, column) in [("firstName", "first_name"), ("lastName", "last_name")] {
+            if let Some(text) = present(body, key).and_then(Value::as_str) {
+                match column {
+                    "first_name" => row().update(values! { first_name: text }).await?,
+                    _ => row().update(values! { last_name: text }).await?,
+                };
+            }
+        }
+
+        if let Some(enabled) = present(body, "enabled").and_then(Value::as_bool) {
+            row().update(values! { enabled: enabled }).await?;
+        }
+
+        if let Some(verified) = present(body, "emailVerified").and_then(Value::as_bool) {
+            row().update(values! { email_verified: verified }).await?;
+        }
+
+        if let Some(Value::Object(attributes)) = present(body, "attributes") {
+            replace_attributes(&user.id, attributes).await?;
+        }
+
+        Ok(())
+    })
+    .await;
+
+    match saved {
+        Ok(()) => Ok(UserOutcome::Saved(user.id.clone())),
+        Err(error) if db::is_unique_violation(&error) => taken(realm, Some(&user.id), new_username, new_email)
+            .await?
+            .ok_or(error),
+        Err(error) => Err(error),
+    }
 }

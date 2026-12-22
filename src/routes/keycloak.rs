@@ -26,6 +26,7 @@ pub fn routes(route: &mut Router) {
             route.post("/realms/{realm}/users", users::store);
             route.get("/realms/{realm}/users/count", users::count);
             route.get("/realms/{realm}/users/{user-id}", users::show);
+            route.put("/realms/{realm}/users/{user-id}", users::update);
             route.get(
                 "/realms/{realm}/users/{user-id}/unmanagedAttributes",
                 user_unmanaged_attributes::show,
