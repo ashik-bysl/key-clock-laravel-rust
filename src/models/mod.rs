@@ -37,6 +37,7 @@ mod user_consent;
 mod user_entity;
 mod user_federation_mapper;
 mod user_federation_provider;
+mod user_role_mapping;
 mod user_session;
 
 pub use admin_event_entity::AdminEventEntity;
@@ -78,4 +79,5 @@ pub use user_consent::UserConsent;
 pub use user_entity::UserEntity;
 pub use user_federation_mapper::UserFederationMapper;
 pub use user_federation_provider::UserFederationProvider;
+pub use user_role_mapping::UserRoleMapping;
 pub use user_session::UserSession;

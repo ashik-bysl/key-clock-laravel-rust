@@ -19,6 +19,7 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::api::routes)
                 .channels(routes::channels::routes)
+                .routes(routes::keycloak::routes)
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
