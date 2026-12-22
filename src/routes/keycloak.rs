@@ -27,6 +27,7 @@ pub fn routes(route: &mut Router) {
             route.get("/realms/{realm}/users", users::index);
             route.post("/realms/{realm}/users", users::store);
             route.get("/realms/{realm}/users/count", users::count);
+            route.get("/realms/{realm}/clients", clients::index);
             route.get("/realms/{realm}/clients/{client-uuid}", clients::show);
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);

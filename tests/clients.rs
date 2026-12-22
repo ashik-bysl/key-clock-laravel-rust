@@ -186,3 +186,181 @@ async fn secrets_follow_the_client_type(app: Application) -> laravel::Result<()>
 
     Ok(())
 }
+
+async fn client_ids(app: &Application, token: &str, path: &str) -> Vec<String> {
+    let response = app.get(path).token(token).await;
+    response.assert_status(200);
+
+    response
+        .json()
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|client| client["clientId"].as_str().expect("a client id").to_string())
+        .collect()
+}
+
+#[laravel::test]
+async fn listing_clients_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.get("/admin/realms/master/clients").await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_lists_the_clients_of_a_realm(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c2", "zed").await?;
+    client_row(&acme, "c1", "amy").await?;
+    client_row(&other, "c3", "intruder").await?;
+    db::table("redirect_uris")
+        .insert(values! { client_id: "c1", value: "https://a.example/*" })
+        .await?;
+
+    let response = app.get("/admin/realms/acme/clients").token(&token).await;
+    response.assert_status(200);
+
+    assert_eq!(
+        client_ids(&app, &token, "/admin/realms/acme/clients").await,
+        ["amy", "zed"]
+    );
+    assert_eq!(response.json()[0]["redirectUris"], json!(["https://a.example/*"]));
+
+    app.get("/admin/realms/nope/clients")
+        .token(&token)
+        .await
+        .assert_status(404);
+    assert!(
+        client_ids(&app, &token, "/admin/realms/other/clients?clientId=none")
+            .await
+            .is_empty()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_id_filter_is_exact_unless_search_is_true(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", "web").await?;
+    client_row(&acme, "c2", "Web-admin").await?;
+    client_row(&acme, "c3", "mobile").await?;
+    let list = |query: &str| format!("/admin/realms/acme/clients?{query}");
+
+    assert_eq!(client_ids(&app, &token, &list("clientId=web")).await, ["web"]);
+    assert_eq!(
+        client_ids(&app, &token, &list("clientId=web&search=false")).await,
+        ["web"]
+    );
+    let mut found = client_ids(&app, &token, &list("clientId=web&search=true")).await;
+    found.sort();
+    assert_eq!(found, ["Web-admin", "web"]);
+    assert_eq!(
+        client_ids(&app, &token, &list("clientId=ob&search=true")).await,
+        ["mobile"]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn q_matches_attributes(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    for (id, name) in [("c1", "a"), ("c2", "b"), ("c3", "c")] {
+        client_row(&acme, id, name).await?;
+    }
+    for (id, key, value) in [
+        ("c1", "team", "red"),
+        ("c1", "tier", "gold"),
+        ("c2", "team", "red"),
+        ("c3", "team", "blue"),
+    ] {
+        db::table("client_attributes")
+            .insert(values! { client_id: id, name: key, value: value })
+            .await?;
+    }
+    let list = |query: &str| format!("/admin/realms/acme/clients?{query}");
+
+    assert_eq!(client_ids(&app, &token, &list("q=team:red")).await, ["a", "b"]);
+    assert_eq!(client_ids(&app, &token, &list("q=team:red%20tier:gold")).await, ["a"]);
+    assert!(client_ids(&app, &token, &list("q=team:re")).await.is_empty());
+    for bad in ["q=novalue", "q=:x"] {
+        app.get(list(bad)).token(&token).await.assert_status(400);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn filters_treat_wildcards_as_text(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    for name in ["a_b", "axb", "100%"] {
+        client_row(&acme, &format!("id-{name}"), name).await?;
+    }
+    let list = |query: &str| format!("/admin/realms/acme/clients?{query}");
+
+    assert_eq!(
+        client_ids(&app, &token, &list("clientId=a_b&search=true")).await,
+        ["a_b"]
+    );
+    assert_eq!(
+        client_ids(&app, &token, &list("clientId=%25&search=true")).await,
+        ["100%"]
+    );
+    assert!(
+        client_ids(&app, &token, &list("clientId=%27%20OR%201%3D1%20--&search=true"))
+            .await
+            .is_empty()
+    );
+    for query in ["clientId=a%00b", "clientId=a%00b&search=true", "q=k:a%00b"] {
+        app.get(list(query)).token(&token).await.assert_status(400);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn paging_values_are_bounded(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    for name in ["a", "b", "c", "d", "e"] {
+        client_row(&acme, &format!("id-{name}"), name).await?;
+    }
+
+    assert_eq!(
+        client_ids(&app, &token, "/admin/realms/acme/clients?first=1&max=2").await,
+        ["b", "c"]
+    );
+    assert_eq!(
+        client_ids(&app, &token, "/admin/realms/acme/clients?first=4&max=10").await,
+        ["e"]
+    );
+    for query in ["first=-1", "max=abc", "max=0", "max=-5", "max=999999", "first=999999"] {
+        let found = client_ids(&app, &token, &format!("/admin/realms/acme/clients?{query}")).await;
+        assert!(found.len() <= 5, "{query}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn viewable_only_changes_nothing_for_an_admin(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", "a").await?;
+    client_row(&acme, "c2", "b").await?;
+
+    assert_eq!(
+        client_ids(&app, &token, "/admin/realms/acme/clients?viewableOnly=true").await,
+        ["a", "b"]
+    );
+
+    Ok(())
+}
