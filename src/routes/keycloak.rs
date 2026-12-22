@@ -3,7 +3,9 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
-use crate::http::handlers::{realm_logout, realm_sessions, realms, token, user_unmanaged_attributes, users, whoami};
+use crate::http::handlers::{
+    realm_logout, realm_sessions, realms, token, user_password, user_unmanaged_attributes, users, whoami,
+};
 
 pub fn routes(route: &mut Router) {
     route
@@ -28,6 +30,7 @@ pub fn routes(route: &mut Router) {
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);
             route.delete("/realms/{realm}/users/{user-id}", users::destroy);
+            route.put("/realms/{realm}/users/{user-id}/reset-password", user_password::update);
             route.get(
                 "/realms/{realm}/users/{user-id}/unmanagedAttributes",
                 user_unmanaged_attributes::show,

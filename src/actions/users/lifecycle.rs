@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 
 use super::representation::{email_of, present, scalar_text, username_of};
 use crate::actions::auth::password::set_password;
+use crate::actions::auth::password_policy;
 use crate::actions::realms::lifecycle::{purge, purge_sessions_where};
 use crate::models::{Realm, UserEntity};
 
@@ -11,6 +12,7 @@ pub enum UserOutcome {
     Saved(String),
     NameUsed,
     EmailUsed,
+    PasswordRejected(String),
 }
 
 pub async fn create_user(realm: &Realm, body: &Map<String, Value>) -> laravel::Result<UserOutcome> {
@@ -19,6 +21,22 @@ pub async fn create_user(realm: &Realm, body: &Map<String, Value>) -> laravel::R
 
     if let Some(taken) = taken(realm, None, Some(username.as_str()), email.as_deref()).await? {
         return Ok(taken);
+    }
+
+    for credential in present(body, "credentials")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if credential["type"] == "password"
+            && let Err(message) = password_policy::check(
+                realm.password_policy.as_deref(),
+                &username,
+                credential["value"].as_str().expect("validated"),
+            )
+        {
+            return Ok(UserOutcome::PasswordRejected(message));
+        }
     }
 
     let saved = db::transaction(async |_| {
@@ -55,8 +73,7 @@ pub async fn create_user(realm: &Realm, body: &Map<String, Value>) -> laravel::R
             if credential["type"] == "password" {
                 let temporary = credential["temporary"].as_bool().unwrap_or(false);
 
-                set_password(&id, credential["value"].as_str().expect("validated")).await?;
-                require_password_change(&id, temporary).await?;
+                reset_password(&id, credential["value"].as_str().expect("validated"), temporary).await?;
             }
         }
 
@@ -225,6 +242,15 @@ pub async fn delete_user(user_id: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
         purge_sessions_where("user_id", user_id).await?;
         purge("user_entity", "id", user_id).await
+    })
+    .await
+}
+
+/// Replaces the password and its temporary flag together, so a failure leaves the old password.
+pub async fn reset_password(user_id: &str, password: &str, temporary: bool) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        set_password(user_id, password).await?;
+        require_password_change(user_id, temporary).await
     })
     .await
 }

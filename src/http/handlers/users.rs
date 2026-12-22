@@ -131,6 +131,7 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
         )),
         UserOutcome::NameUsed => Ok(admin_error(409, "User exists with same username.")),
         UserOutcome::EmailUsed => Ok(admin_error(409, "User exists with same email.")),
+        UserOutcome::PasswordRejected(message) => Ok(admin_error(400, &message)),
     }
 }
 
@@ -158,6 +159,7 @@ pub async fn update(
         UserOutcome::Saved(_) => Ok(NoContent.into_response()),
         UserOutcome::NameUsed => Ok(admin_error(409, "User exists with same username.")),
         UserOutcome::EmailUsed => Ok(admin_error(409, "User exists with same email.")),
+        UserOutcome::PasswordRejected(message) => Ok(admin_error(400, &message)),
     }
 }
 

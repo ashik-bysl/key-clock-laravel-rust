@@ -1060,3 +1060,241 @@ async fn deleting_a_user_of_another_realm_or_an_unknown_user_is_a_404(app: Appli
 
     Ok(())
 }
+
+fn password_path(realm: &str, id: &str) -> String {
+    format!("/admin/realms/{realm}/users/{id}/reset-password")
+}
+
+async fn password_login(app: &Application, username: &str, password: &str, expected: u16) {
+    app.post("/realms/acme/protocol/openid-connect/token")
+        .form([
+            ("grant_type", "password"),
+            ("client_id", "web"),
+            ("username", username),
+            ("password", password),
+        ])
+        .await
+        .assert_status(expected);
+}
+
+async fn acme_with_login(token: &str, app: &Application) -> laravel::Result<Realm> {
+    let _ = (token, app);
+    let acme = realm_row("acme").await?;
+    create_signing_key(&acme.id).await?;
+    create!(Client {
+        id: "web-id",
+        client_id: "web",
+        realm_id: acme.id.clone(),
+        enabled: true,
+        public_client: true,
+        direct_access_grants_enabled: true,
+        protocol: "openid-connect",
+    })
+    .await?;
+    let user = create!(UserEntity {
+        id: "u1",
+        username: "jo",
+        realm_id: acme.id.clone(),
+        enabled: true,
+        email_constraint: uuid::Uuid::new_v4().to_string()
+    })
+    .await?;
+    set_password(&user.id, "old-secret").await?;
+
+    Ok(acme)
+}
+
+async fn set_policy(realm: &Realm, policy: &str) -> laravel::Result<()> {
+    db::table("realm")
+        .filter(db::col("id").eq(realm.id.as_str()))
+        .update(values! { password_policy: policy })
+        .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn resetting_a_password_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.put("/admin/realms/master/users/x/reset-password")
+        .json(json!({ "type": "password", "value": "x" }))
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_resets_a_password(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    acme_with_login(&token, &app).await?;
+
+    let response = app
+        .put(password_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "type": "password", "value": "new-secret", "temporary": false }))
+        .await;
+    response.assert_status(204);
+    assert!(response.text().is_empty());
+
+    password_login(&app, "jo", "new-secret", 200).await;
+    password_login(&app, "jo", "old-secret", 401).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_temporary_reset_adds_the_required_action_and_a_permanent_one_removes_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    acme_with_login(&token, &app).await?;
+    let actions = || laravel::db::table("user_required_action").pluck::<String>("required_action");
+
+    app.put(password_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "type": "password", "value": "temp-secret", "temporary": true }))
+        .await
+        .assert_status(204);
+    assert_eq!(actions().await?, ["UPDATE_PASSWORD"]);
+
+    app.put(password_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "type": "password", "value": "final-secret" }))
+        .await
+        .assert_status(204);
+    assert!(actions().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_reset_keeps_the_old_password(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = acme_with_login(&token, &app).await?;
+    set_policy(&acme, "length(8) and digits(1)").await?;
+
+    let response = app
+        .put(password_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "type": "password", "value": "short" }))
+        .await;
+    response.assert_status(400);
+    assert!(
+        response.json()["errorMessage"]
+            .as_str()
+            .expect("a message")
+            .contains("length")
+    );
+
+    password_login(&app, "jo", "old-secret", 200).await;
+    password_login(&app, "jo", "short", 401).await;
+
+    app.put(password_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "type": "password", "value": "long-enough-1" }))
+        .await
+        .assert_status(204);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_reset_bodies_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    acme_with_login(&token, &app).await?;
+
+    for body in [
+        json!([]),
+        json!({}),
+        json!({ "type": "otp", "value": "x" }),
+        json!({ "type": "password" }),
+        json!({ "type": "password", "value": "" }),
+        json!({ "type": "password", "value": 5 }),
+        json!({ "type": "password", "value": "a".repeat(1001) }),
+        json!({ "type": "password", "value": "a\u{0}b" }),
+        json!({ "type": "password", "value": "x", "temporary": "yes" }),
+    ] {
+        let response = app
+            .put(password_path("acme", "u1"))
+            .token(&token)
+            .json(body.clone())
+            .await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string(), "no message for {body}");
+    }
+    app.put(password_path("acme", "u1"))
+        .token(&token)
+        .body("not json")
+        .await
+        .assert_status(400);
+
+    password_login(&app, "jo", "old-secret", 200).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn resetting_the_password_of_another_realm_or_an_unknown_user_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    acme_with_login(&token, &app).await?;
+    let other = realm_row("other").await?;
+    user_row(&other, "u2", "kim").await?;
+    let body = json!({ "type": "password", "value": "new-secret" });
+
+    app.put(password_path("acme", "u2"))
+        .token(&token)
+        .json(body.clone())
+        .await
+        .assert_status(404);
+    app.put(password_path("acme", "nope"))
+        .token(&token)
+        .json(body.clone())
+        .await
+        .assert_status(404);
+    app.put(password_path("nope", "u1"))
+        .token(&token)
+        .json(body)
+        .await
+        .assert_status(404);
+
+    password_login(&app, "jo", "old-secret", 200).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_user_applies_the_password_policy(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    set_policy(&acme, "length(8)").await?;
+
+    let response = app
+        .post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "jo", "credentials": [{ "type": "password", "value": "short" }] }))
+        .await;
+    response.assert_status(400);
+    assert!(
+        response.json()["errorMessage"]
+            .as_str()
+            .expect("a message")
+            .contains("length")
+    );
+    assert_eq!(
+        UserEntity::query()
+            .filter(UserEntity::username.eq("jo"))
+            .count()
+            .await?,
+        0
+    );
+
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "jo", "credentials": [{ "type": "password", "value": "long-enough" }] }))
+        .await
+        .assert_status(201);
+
+    Ok(())
+}
