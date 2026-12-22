@@ -34,8 +34,8 @@ The system SHALL accept a form body with `grant_type=password`, `client_id`, `us
 - **WHEN** the user, the client, or the realm is disabled
 - **THEN** the response is 401 with the same body as a wrong password
 
-#### Scenario: Confidential client
-- **WHEN** the client has a secret or is not public
+#### Scenario: Confidential client or no direct access grants
+- **WHEN** the client has a secret, is not public, or has direct access grants disabled
 - **THEN** the response is 401 with `error` `invalid_client`
 
 #### Scenario: Missing field

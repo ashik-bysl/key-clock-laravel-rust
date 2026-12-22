@@ -61,6 +61,9 @@ pub async fn check_password(user_id: &str, plain: &str) -> laravel::Result<bool>
         .await?;
 
     let Some(credential) = credential else {
+        // Hash anyway so a missing credential takes as long as a wrong password...
+        hash_password(plain, b"unknown-user-salt", ITERATIONS);
+
         return Ok(false);
     };
 
