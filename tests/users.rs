@@ -1,6 +1,10 @@
 use app::actions::auth::keys::create_signing_key;
+use app::actions::auth::password::set_password;
 use app::actions::auth::seed::seed_admin;
-use app::models::{Client, Realm, UserAttribute, UserEntity};
+use app::models::{
+    Client, ClientSession, KeycloakGroup, KeycloakRole, Realm, UserAttribute, UserEntity, UserRoleMapping, UserSession,
+};
+use laravel::db::{self, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -899,6 +903,160 @@ async fn updating_a_user_of_another_realm_or_an_unknown_user_is_a_404(app: Appli
 
     let body = app.get(user_path("other", "u1")).token(&token).await.json();
     assert!(body.get("firstName").is_none());
+
+    Ok(())
+}
+
+async fn snapshot() -> laravel::Result<Vec<(String, u64)>> {
+    let tables = db::query!("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")
+        .select_as::<String>()
+        .await?;
+    let mut counts = Vec::new();
+
+    for table in tables {
+        counts.push((table.clone(), db::table(table.as_str()).count().await?));
+    }
+
+    Ok(counts)
+}
+
+async fn shared_rows(realm: &Realm) -> laravel::Result<()> {
+    create!(Client {
+        id: "client",
+        client_id: "web",
+        realm_id: realm.id.clone(),
+        enabled: true,
+        protocol: "openid-connect",
+    })
+    .await?;
+    create!(KeycloakRole {
+        id: "role",
+        name: "member",
+        realm_id: realm.id.clone(),
+        realm: realm.id.clone()
+    })
+    .await?;
+    create!(KeycloakGroup {
+        id: "group",
+        name: "staff",
+        parent_group: " ",
+        realm_id: realm.id.clone()
+    })
+    .await?;
+
+    Ok(())
+}
+
+async fn filled_user(realm: &Realm, name: &str) -> laravel::Result<UserEntity> {
+    let id = |kind: &str| format!("{kind}-{name}");
+    let user = user_row(realm, &id("user"), name).await?;
+
+    set_password(&user.id, "secret").await?;
+    attribute(&user.id, "k", "v").await?;
+    create!(UserRoleMapping {
+        role_id: "role",
+        user_id: user.id.clone()
+    })
+    .await?;
+    db::table("user_group_membership")
+        .insert(values! { group_id: "group", user_id: user.id.clone() })
+        .await?;
+    db::table("user_consent")
+        .insert(values! { id: id("consent"), client_id: "client", user_id: user.id.clone() })
+        .await?;
+    db::table("user_required_action")
+        .insert(values! { user_id: user.id.clone(), required_action: "UPDATE_PASSWORD" })
+        .await?;
+    db::table("federated_identity")
+        .insert(values! { identity_provider: "github", realm_id: realm.id.clone(), federated_user_id: id("gh"), user_id: user.id.clone() })
+        .await?;
+    create!(UserSession {
+        id: id("session"),
+        realm_id: realm.id.clone(),
+        user_id: user.id.clone()
+    })
+    .await?;
+    create!(ClientSession {
+        id: id("client-session"),
+        client_id: "client",
+        session_id: id("session"),
+        realm_id: realm.id.clone()
+    })
+    .await?;
+    db::table("offline_user_session")
+        .insert(values! {
+            user_session_id: id("offline"), user_id: user.id.clone(), realm_id: realm.id.clone(),
+            created_on: 1, offline_flag: "1", last_session_refresh: 1
+        })
+        .await?;
+    db::table("offline_client_session")
+        .insert(values! {
+            user_session_id: id("offline"), client_id: "client", offline_flag: "1",
+            client_storage_provider: "local", external_client_id: "local"
+        })
+        .await?;
+
+    Ok(user)
+}
+
+#[laravel::test]
+async fn deleting_a_user_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.delete("/admin/realms/master/users/x").await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_user_removes_everything_that_belongs_to_it(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    shared_rows(&acme).await?;
+    filled_user(&acme, "keeper").await?;
+    let before = snapshot().await?;
+    filled_user(&acme, "goner").await?;
+    assert_ne!(snapshot().await?, before);
+
+    app.delete(user_path("acme", "user-goner"))
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    assert_eq!(snapshot().await?, before);
+    app.get(user_path("acme", "user-goner"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.get(user_path("acme", "user-keeper"))
+        .token(&token)
+        .await
+        .assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_user_of_another_realm_or_an_unknown_user_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    user_row(&other, "u1", "jo").await?;
+
+    app.delete(user_path("acme", "u1"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete(user_path("acme", "nope"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete(user_path("nope", "u1"))
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    app.get(user_path("other", "u1")).token(&token).await.assert_status(200);
 
     Ok(())
 }

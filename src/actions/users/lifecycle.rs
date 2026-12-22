@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 
 use super::representation::{email_of, present, scalar_text, username_of};
 use crate::actions::auth::password::set_password;
+use crate::actions::realms::lifecycle::{purge, purge_sessions_where};
 use crate::models::{Realm, UserEntity};
 
 pub enum UserOutcome {
@@ -218,4 +219,12 @@ pub async fn update_user(realm: &Realm, user: &UserEntity, body: &Map<String, Va
             .ok_or(error),
         Err(error) => Err(error),
     }
+}
+
+pub async fn delete_user(user_id: &str) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        purge_sessions_where("user_id", user_id).await?;
+        purge("user_entity", "id", user_id).await
+    })
+    .await
 }
