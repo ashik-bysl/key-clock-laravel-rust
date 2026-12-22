@@ -1,8 +1,10 @@
+use laravel::db::{self, col, values};
 use serde_json::{Map, Value, json};
 
 use crate::models::{Realm, RealmAttribute};
+use laravel::model::create;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Bool,
     Int,
@@ -33,8 +35,48 @@ const ATTRIBUTES: &[(&str, Kind)] = &[
     ("adminPermissionsEnabled", Kind::Bool),
 ];
 
+trait FromJson: Sized {
+    const KIND: Kind;
+
+    fn from_json(value: &Value) -> Option<Self>;
+}
+
+impl FromJson for bool {
+    const KIND: Kind = Kind::Bool;
+
+    fn from_json(value: &Value) -> Option<Self> {
+        value.as_bool()
+    }
+}
+
+impl FromJson for i32 {
+    const KIND: Kind = Kind::Int;
+
+    fn from_json(value: &Value) -> Option<Self> {
+        value.as_i64().and_then(|number| i32::try_from(number).ok())
+    }
+}
+
+impl FromJson for i64 {
+    const KIND: Kind = Kind::Long;
+
+    fn from_json(value: &Value) -> Option<Self> {
+        value.as_i64()
+    }
+}
+
+impl FromJson for String {
+    const KIND: Kind = Kind::Str;
+
+    fn from_json(value: &Value) -> Option<Self> {
+        value.as_str().map(str::to_string)
+    }
+}
+
 macro_rules! realm_columns {
-    ($($key:literal => $field:ident : $kind:ident),+ $(,)?) => {
+    ($($key:literal => $field:ident : $ty:ty),+ $(,)?) => {
+        const COLUMNS: &[(&str, Kind)] = &[$(($key, <$ty as FromJson>::KIND)),+];
+
         fn read_columns(realm: &Realm, out: &mut Map<String, Value>) {
             $(
                 let value = json!(realm.$field);
@@ -43,52 +85,67 @@ macro_rules! realm_columns {
                 }
             )+
         }
+
+        async fn write_columns(realm_id: &str, body: &Map<String, Value>) -> laravel::Result<()> {
+            $(
+                if let Some(value) = body.get($key).filter(|value| !value.is_null()) {
+                    let value = <$ty as FromJson>::from_json(value).expect("validated before writing");
+
+                    db::table("realm")
+                        .filter(col("id").eq(realm_id))
+                        .update(values! { $field: value })
+                        .await?;
+                }
+            )+
+
+            Ok(())
+        }
     };
 }
 
 realm_columns! {
-    "accessCodeLifespan" => access_code_lifespan: Int,
-    "accessCodeLifespanUserAction" => user_action_lifespan: Int,
-    "accessCodeLifespanLogin" => login_lifespan: Int,
-    "accessTokenLifespan" => access_token_lifespan: Int,
-    "accessTokenLifespanForImplicitFlow" => access_token_life_implicit: Int,
-    "accountTheme" => account_theme: Str,
-    "adminTheme" => admin_theme: Str,
-    "emailTheme" => email_theme: Str,
-    "loginTheme" => login_theme: Str,
-    "enabled" => enabled: Bool,
-    "eventsEnabled" => events_enabled: Bool,
-    "eventsExpiration" => events_expiration: Long,
-    "notBefore" => not_before: Int,
-    "passwordPolicy" => password_policy: Str,
-    "registrationAllowed" => registration_allowed: Bool,
-    "registrationEmailAsUsername" => reg_email_as_username: Bool,
-    "rememberMe" => remember_me: Bool,
-    "resetPasswordAllowed" => reset_password_allowed: Bool,
-    "sslRequired" => ssl_required: Str,
-    "ssoSessionIdleTimeout" => sso_idle_timeout: Int,
-    "ssoSessionMaxLifespan" => sso_max_lifespan: Int,
-    "ssoSessionIdleTimeoutRememberMe" => sso_idle_timeout_remember_me: Int,
-    "ssoSessionMaxLifespanRememberMe" => sso_max_lifespan_remember_me: Int,
-    "updateProfileOnInitialSocialLogin" => update_profile_on_soc_login: Bool,
-    "verifyEmail" => verify_email: Bool,
-    "internationalizationEnabled" => internationalization_enabled: Bool,
-    "defaultLocale" => default_locale: Str,
-    "adminEventsEnabled" => admin_events_enabled: Bool,
-    "adminEventsDetailsEnabled" => admin_events_details_enabled: Bool,
-    "editUsernameAllowed" => edit_username_allowed: Bool,
-    "otpPolicyInitialCounter" => otp_policy_counter: Int,
-    "otpPolicyLookAheadWindow" => otp_policy_window: Int,
-    "otpPolicyPeriod" => otp_policy_period: Int,
-    "otpPolicyDigits" => otp_policy_digits: Int,
-    "otpPolicyAlgorithm" => otp_policy_alg: Str,
-    "otpPolicyType" => otp_policy_type: Str,
-    "offlineSessionIdleTimeout" => offline_session_idle_timeout: Int,
-    "revokeRefreshToken" => revoke_refresh_token: Bool,
-    "loginWithEmailAllowed" => login_with_email_allowed: Bool,
-    "duplicateEmailsAllowed" => duplicate_emails_allowed: Bool,
-    "refreshTokenMaxReuse" => refresh_token_max_reuse: Int,
-    "userManagedAccessAllowed" => allow_user_managed_access: Bool,
+    "accessCodeLifespan" => access_code_lifespan: i32,
+    "accessCodeLifespanUserAction" => user_action_lifespan: i32,
+    "accessCodeLifespanLogin" => login_lifespan: i32,
+    "accessTokenLifespan" => access_token_lifespan: i32,
+    "accessTokenLifespanForImplicitFlow" => access_token_life_implicit: i32,
+    "accountTheme" => account_theme: String,
+    "adminTheme" => admin_theme: String,
+    "emailTheme" => email_theme: String,
+    "loginTheme" => login_theme: String,
+    "enabled" => enabled: bool,
+    "eventsEnabled" => events_enabled: bool,
+    "eventsExpiration" => events_expiration: i64,
+    "notBefore" => not_before: i32,
+    "passwordPolicy" => password_policy: String,
+    "registrationAllowed" => registration_allowed: bool,
+    "registrationEmailAsUsername" => reg_email_as_username: bool,
+    "rememberMe" => remember_me: bool,
+    "resetPasswordAllowed" => reset_password_allowed: bool,
+    "sslRequired" => ssl_required: String,
+    "ssoSessionIdleTimeout" => sso_idle_timeout: i32,
+    "ssoSessionMaxLifespan" => sso_max_lifespan: i32,
+    "ssoSessionIdleTimeoutRememberMe" => sso_idle_timeout_remember_me: i32,
+    "ssoSessionMaxLifespanRememberMe" => sso_max_lifespan_remember_me: i32,
+    "updateProfileOnInitialSocialLogin" => update_profile_on_soc_login: bool,
+    "verifyEmail" => verify_email: bool,
+    "internationalizationEnabled" => internationalization_enabled: bool,
+    "defaultLocale" => default_locale: String,
+    "adminEventsEnabled" => admin_events_enabled: bool,
+    "adminEventsDetailsEnabled" => admin_events_details_enabled: bool,
+    "editUsernameAllowed" => edit_username_allowed: bool,
+    "otpPolicyInitialCounter" => otp_policy_counter: i32,
+    "otpPolicyLookAheadWindow" => otp_policy_window: i32,
+    "otpPolicyPeriod" => otp_policy_period: i32,
+    "otpPolicyDigits" => otp_policy_digits: i32,
+    "otpPolicyAlgorithm" => otp_policy_alg: String,
+    "otpPolicyType" => otp_policy_type: String,
+    "offlineSessionIdleTimeout" => offline_session_idle_timeout: i32,
+    "revokeRefreshToken" => revoke_refresh_token: bool,
+    "loginWithEmailAllowed" => login_with_email_allowed: bool,
+    "duplicateEmailsAllowed" => duplicate_emails_allowed: bool,
+    "refreshTokenMaxReuse" => refresh_token_max_reuse: i32,
+    "userManagedAccessAllowed" => allow_user_managed_access: bool,
 }
 
 pub async fn realm_json(realm: &Realm, brief: bool) -> laravel::Result<Value> {
@@ -134,4 +191,86 @@ fn typed(kind: Kind, value: &str) -> Value {
             .map_or_else(|_| json!(value), |number| json!(number)),
         Kind::Str => json!(value),
     }
+}
+
+pub fn validate(body: &Value) -> Result<(), String> {
+    let Some(body) = body.as_object() else {
+        return Err("The body must be a JSON object.".to_string());
+    };
+
+    for (key, kind) in COLUMNS.iter().chain(ATTRIBUTES) {
+        if let Some(value) = body.get(*key).filter(|value| !value.is_null())
+            && !matches_kind(*kind, value)
+        {
+            return Err(format!("Invalid value for {key}."));
+        }
+    }
+
+    match body.get("realm") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(name)) if !name.trim().is_empty() && !name.contains('/') => {}
+        Some(_) => return Err("Invalid realm name.".to_string()),
+    }
+
+    match body.get("attributes") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(entries)) if entries.values().all(is_scalar) => {}
+        Some(_) => return Err("Invalid value for attributes.".to_string()),
+    }
+
+    Ok(())
+}
+
+fn matches_kind(kind: Kind, value: &Value) -> bool {
+    match kind {
+        Kind::Bool => value.is_boolean(),
+        Kind::Int => <i32 as FromJson>::from_json(value).is_some(),
+        Kind::Long => value.as_i64().is_some(),
+        Kind::Str => value.is_string(),
+    }
+}
+
+fn is_scalar(value: &Value) -> bool {
+    value.is_string() || value.is_number() || value.is_boolean()
+}
+
+pub async fn write(realm_id: &str, body: &Map<String, Value>) -> laravel::Result<()> {
+    write_columns(realm_id, body).await?;
+
+    for (name, _) in ATTRIBUTES {
+        if let Some(value) = body.get(*name) {
+            set_attribute(realm_id, name, value).await?;
+        }
+    }
+
+    if let Some(Value::Object(entries)) = body.get("attributes") {
+        for (name, value) in entries {
+            set_attribute(realm_id, name, value).await?;
+        }
+    }
+
+    Ok(())
+}
+
+async fn set_attribute(realm_id: &str, name: &str, value: &Value) -> laravel::Result<()> {
+    RealmAttribute::query()
+        .filter(RealmAttribute::realm_id.eq(realm_id))
+        .filter(RealmAttribute::name.eq(name))
+        .delete()
+        .await?;
+
+    let text = match value {
+        Value::Null => return Ok(()),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+
+    create!(RealmAttribute {
+        name: name,
+        realm_id: realm_id,
+        value: text
+    })
+    .await?;
+
+    Ok(())
 }
