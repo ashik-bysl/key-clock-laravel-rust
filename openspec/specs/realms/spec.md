@@ -35,8 +35,8 @@ The system SHALL create a realm from a full realm representation. The realm name
 - **WHEN** the body is not a valid realm representation
 - **THEN** the response is 400
 
-#### Scenario: Blank or slash name
-- **WHEN** the posted name is blank or contains `/`
+#### Scenario: Name or value the store cannot hold
+- **WHEN** the posted name is blank, `.`, `..`, longer than 255 characters, or contains `/` or a control character, or a string value is longer than its column or contains a NUL character
 - **THEN** the response is 400 and nothing is created
 
 #### Scenario: Signing key created
@@ -84,6 +84,14 @@ The system SHALL update the top-level fields of the realm. Nested users, roles, 
 #### Scenario: Master realm renamed
 - **WHEN** the update renames the `master` realm
 - **THEN** the response is 400 and the name is unchanged
+
+#### Scenario: Master realm disabled
+- **WHEN** the update sets `enabled` to `false` on the `master` realm
+- **THEN** the response is 400 and the realm stays enabled
+
+#### Scenario: Free-form attribute removed
+- **WHEN** the body's `attributes` object sets a key to `null`
+- **THEN** the response is 204 and that attribute no longer exists
 
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage the realm

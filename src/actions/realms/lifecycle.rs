@@ -94,7 +94,41 @@ async fn foreign_keys() -> laravel::Result<Vec<ForeignKey>> {
     )
     .select_as::<ForeignKey>()
     .await
+    .map(|mut keys| {
+        keys.extend(
+            LOGICAL_REFERENCES
+                .iter()
+                .map(|(child, child_column, parent, parent_column)| ForeignKey {
+                    child: child.to_string(),
+                    child_column: child_column.to_string(),
+                    parent: parent.to_string(),
+                    parent_column: parent_column.to_string(),
+                }),
+        );
+        keys
+    })
 }
+
+/// Columns that point at another table in Keycloak's model but carry no foreign key in the schema.
+const LOGICAL_REFERENCES: &[(&str, &str, &str, &str)] = &[
+    (
+        "authenticator_config_entry",
+        "authenticator_id",
+        "authenticator_config",
+        "id",
+    ),
+    (
+        "required_action_config",
+        "required_action_id",
+        "required_action_provider",
+        "id",
+    ),
+    ("client_auth_flow_bindings", "client_id", "client", "id"),
+    ("client_scope_client", "client_id", "client", "id"),
+    ("client_scope_client", "scope_id", "client_scope", "id"),
+    ("fed_user_consent_cl_scope", "user_consent_id", "fed_user_consent", "id"),
+    ("resource_server", "id", "client", "id"),
+];
 
 async fn tables_with_realm_id() -> laravel::Result<Vec<String>> {
     db::query!(

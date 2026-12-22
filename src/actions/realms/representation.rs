@@ -199,8 +199,16 @@ pub fn validate(body: &Value) -> Result<(), String> {
     };
 
     for (key, kind) in COLUMNS.iter().chain(ATTRIBUTES) {
-        if let Some(value) = body.get(*key).filter(|value| !value.is_null())
-            && !matches_kind(*kind, value)
+        let Some(value) = body.get(*key).filter(|value| !value.is_null()) else {
+            continue;
+        };
+
+        if !matches_kind(*kind, value) {
+            return Err(format!("Invalid value for {key}."));
+        }
+
+        if let Some(text) = value.as_str()
+            && (text.contains('\0') || (COLUMNS.iter().any(|(column, _)| column == key) && too_long(key, text)))
         {
             return Err(format!("Invalid value for {key}."));
         }
@@ -208,17 +216,48 @@ pub fn validate(body: &Value) -> Result<(), String> {
 
     match body.get("realm") {
         None | Some(Value::Null) => {}
-        Some(Value::String(name)) if !name.trim().is_empty() && !name.contains('/') => {}
+        Some(Value::String(name)) if valid_name(name) => {}
         Some(_) => return Err("Invalid realm name.".to_string()),
     }
 
     match body.get("attributes") {
         None | Some(Value::Null) => {}
-        Some(Value::Object(entries)) if entries.values().all(is_scalar) => {}
+        Some(Value::Object(entries)) => {
+            for (name, value) in entries {
+                let storable = value.is_null() || is_scalar(value);
+
+                if !storable
+                    || name.chars().count() > 255
+                    || name.contains('\0')
+                    || value.as_str().is_some_and(|text| text.contains('\0'))
+                {
+                    return Err(format!("Invalid value for attribute {name}."));
+                }
+            }
+        }
         Some(_) => return Err("Invalid value for attributes.".to_string()),
     }
 
     Ok(())
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.chars().count() <= 255
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.chars().any(char::is_control)
+}
+
+fn too_long(key: &str, text: &str) -> bool {
+    let limit = match key {
+        "otpPolicyAlgorithm" | "otpPolicyType" => 36,
+        "passwordPolicy" => 2550,
+        _ => 255,
+    };
+
+    text.chars().count() > limit
 }
 
 fn matches_kind(kind: Kind, value: &Value) -> bool {

@@ -571,6 +571,34 @@ async fn populate(name: &str) -> laravel::Result<Realm> {
         })
         .await?;
 
+    db::table("authenticator_config")
+        .insert(values! { id: id("auth-config"), alias: "a", realm_id: realm.id.clone() })
+        .await?;
+    db::table("authenticator_config_entry")
+        .insert(values! { authenticator_id: id("auth-config"), name: "secret", value: "s" })
+        .await?;
+    db::table("required_action_provider")
+        .insert(values! { id: id("action"), alias: "a", realm_id: realm.id.clone() })
+        .await?;
+    db::table("required_action_config")
+        .insert(values! { required_action_id: id("action"), name: "k", value: "v" })
+        .await?;
+    db::table("client_auth_flow_bindings")
+        .insert(values! { client_id: id("client"), binding_name: "browser_flow" })
+        .await?;
+    db::table("client_scope")
+        .insert(values! { id: id("scope"), name: "profile", realm_id: realm.id.clone() })
+        .await?;
+    db::table("client_scope_client")
+        .insert(values! { client_id: id("client"), scope_id: id("scope"), default_scope: true })
+        .await?;
+    db::table("resource_server")
+        .insert(values! { id: id("client"), policy_enforce_mode: 0 })
+        .await?;
+    db::table("resource_server_scope")
+        .insert(values! { id: id("rs-scope"), name: "read", resource_server_id: id("client") })
+        .await?;
+
     Ok(realm)
 }
 
@@ -774,6 +802,92 @@ async fn a_session_of_another_realm_is_not_removed(app: Application) -> laravel:
         count_where("offline_user_session", "user_session_id", "offline-other").await?,
         1
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn master_cannot_be_disabled(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+
+    app.put("/admin/realms/master")
+        .token(&token)
+        .json(json!({ "enabled": false }))
+        .await
+        .assert_status(400);
+
+    app.get("/admin/whoami").token(&token).await.assert_status(200);
+    app.put("/admin/realms/master")
+        .token(&token)
+        .json(json!({ "enabled": true }))
+        .await
+        .assert_status(204);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn names_and_values_the_database_cannot_hold_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let long = "a".repeat(256);
+
+    for body in [
+        json!({ "realm": long }),
+        json!({ "realm": "a\nb" }),
+        json!({ "realm": "a\u{0}b" }),
+        json!({ "realm": "." }),
+        json!({ "realm": ".." }),
+        json!({ "realm": "ok", "loginTheme": long }),
+        json!({ "realm": "ok", "otpPolicyType": "t".repeat(37) }),
+        json!({ "realm": "ok", "displayName": "a\u{0}b" }),
+        json!({ "realm": "ok", "attributes": { long.clone(): "v" } }),
+    ] {
+        let response = app.post("/admin/realms").token(&token).json(body.clone()).await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string(), "no message for {body}");
+    }
+
+    assert_eq!(Realm::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_location_header_escapes_the_name(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+
+    app.post("/admin/realms")
+        .token(&token)
+        .json(json!({ "realm": "my realm?é" }))
+        .await
+        .assert_status(201)
+        .assert_header(
+            "Location",
+            &format!("{}/admin/realms/my%20realm%3F%C3%A9", laravel::config().app.url),
+        );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_free_form_attribute_can_be_removed_with_null(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    app.put("/admin/realms/acme")
+        .token(&token)
+        .json(json!({ "attributes": { "k": "v", "keep": "x" } }))
+        .await
+        .assert_status(204);
+
+    app.put("/admin/realms/acme")
+        .token(&token)
+        .json(json!({ "attributes": { "k": null } }))
+        .await
+        .assert_status(204);
+
+    let body = app.get("/admin/realms/acme").token(&token).await.json();
+    assert!(body["attributes"].get("k").is_none());
+    assert_eq!(body["attributes"]["keep"], "x");
 
     Ok(())
 }

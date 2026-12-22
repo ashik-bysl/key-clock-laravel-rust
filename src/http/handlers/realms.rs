@@ -49,10 +49,10 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 
     match create_realm(name, body.as_object().expect("validated as an object")).await? {
         SaveOutcome::NameUsed => Ok(admin_error(409, &format!("Realm {name} already exists."))),
-        SaveOutcome::Saved => Ok(String::new()
-            .with_status(201)
-            .into_response()
-            .with_header("Location", format!("{}/admin/realms/{name}", laravel::config().app.url))),
+        SaveOutcome::Saved => Ok(String::new().with_status(201).into_response().with_header(
+            "Location",
+            format!("{}/admin/realms/{}", laravel::config().app.url, escape_segment(name)),
+        )),
     }
 }
 
@@ -80,6 +80,10 @@ pub async fn update(Params(name): Params<String>, request: Request) -> laravel::
         return Ok(admin_error(400, "The master realm cannot be renamed."));
     }
 
+    if name == MASTER_REALM && body.get("enabled") == Some(&Value::Bool(false)) {
+        return Ok(admin_error(400, "The master realm cannot be disabled."));
+    }
+
     match update_realm(&realm, body).await? {
         SaveOutcome::NameUsed => Ok(admin_error(409, "A realm with that name already exists.")),
         SaveOutcome::Saved => Ok(NoContent.into_response()),
@@ -98,4 +102,13 @@ pub async fn destroy(Params(name): Params<String>) -> laravel::Result<Response> 
     delete_realm(&realm.id).await?;
 
     Ok(NoContent.into_response())
+}
+
+fn escape_segment(name: &str) -> String {
+    name.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
