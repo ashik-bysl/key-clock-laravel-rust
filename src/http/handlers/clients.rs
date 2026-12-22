@@ -1,10 +1,13 @@
 use laravel::prelude::*;
 
+use crate::actions::clients::lifecycle::{ClientOutcome, create_client};
 use crate::actions::clients::lookup::client_in_realm;
-use crate::actions::clients::representation::client_json;
+use crate::actions::clients::representation::{client_id_of, client_json, validate};
 use crate::actions::clients::search::{self, ClientFilter};
 use crate::actions::realms::lifecycle::realm_by_name;
+use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
+use crate::http::handlers::realms::escape_segment;
 
 pub async fn show(Params((realm_name, client_uuid)): Params<(String, String)>) -> laravel::Result<Response> {
     let Some(realm) = realm_by_name(&realm_name).await? else {
@@ -53,4 +56,36 @@ pub async fn index(Params(realm_name): Params<String>, Query(params): Query<Clie
     }
 
     Ok(Json(out).into_response())
+}
+
+pub async fn store(Params(realm_name): Params<String>, request: Request) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(body) = raw_json(&request) else {
+        return Ok(admin_error(400, "The body must be valid JSON."));
+    };
+
+    if let Err(message) = validate(&body) {
+        return Ok(admin_error(400, &message));
+    }
+
+    let body = body.as_object().expect("validated as an object");
+
+    if client_id_of(body).is_none() {
+        return Ok(admin_error(400, "The clientId is required."));
+    }
+
+    match create_client(&realm, body).await? {
+        ClientOutcome::Saved(id) => Ok(String::new().with_status(201).into_response().with_header(
+            "Location",
+            format!(
+                "{}/admin/realms/{}/clients/{id}",
+                laravel::config().app.url,
+                escape_segment(&realm_name)
+            ),
+        )),
+        ClientOutcome::IdUsed => Ok(admin_error(409, "Client already exists.")),
+    }
 }

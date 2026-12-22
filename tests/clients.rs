@@ -1,5 +1,7 @@
+use app::actions::auth::keys::create_signing_key;
+use app::actions::auth::password::set_password;
 use app::actions::auth::seed::seed_admin;
-use app::models::{Client, Realm};
+use app::models::{Client, Realm, UserEntity};
 use laravel::db::{self, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -361,6 +363,242 @@ async fn viewable_only_changes_nothing_for_an_admin(app: Application) -> laravel
         client_ids(&app, &token, "/admin/realms/acme/clients?viewableOnly=true").await,
         ["a", "b"]
     );
+
+    Ok(())
+}
+
+fn clients_path(realm: &str) -> String {
+    format!("/admin/realms/{realm}/clients")
+}
+
+async fn created_id(app: &Application, token: &str, realm: &str, body: serde_json::Value) -> String {
+    let response = app.post(clients_path(realm)).token(token).json(body).await;
+    response.assert_status(201);
+
+    response
+        .header("Location")
+        .expect("a Location header")
+        .rsplit('/')
+        .next()
+        .expect("an id")
+        .to_string()
+}
+
+#[laravel::test]
+async fn creating_a_client_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.post("/admin/realms/master/clients")
+        .json(json!({ "clientId": "x" }))
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_creates_a_client(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    let response = app
+        .post(clients_path("acme"))
+        .token(&token)
+        .json(json!({
+            "clientId": " web ", "name": "Web", "rootUrl": "https://root.example", "adminUrl": "https://admin.example",
+            "redirectUris": ["https://a.example/*", "https://a.example/*", "https://b.example/*"],
+            "webOrigins": ["+"], "attributes": { "pkce": "S256", "n": 5, "flag": true },
+            "protocolMappers": [{ "name": "ignored" }], "defaultClientScopes": ["ignored"], "id": "chosen"
+        }))
+        .await;
+    response.assert_status(201);
+    assert!(response.text().is_empty());
+
+    let location = response.header("Location").expect("a Location header").to_string();
+    let prefix = format!("{}/admin/realms/acme/clients/", laravel::config().app.url);
+    assert!(location.starts_with(&prefix), "{location}");
+
+    let id = location.trim_start_matches(&prefix);
+    let body = app.get(client_path("acme", id)).token(&token).await.json();
+    assert_eq!(body["clientId"], "web");
+    assert_eq!(body["name"], "Web");
+    assert_eq!(body["adminUrl"], "https://admin.example");
+    assert_eq!(body["enabled"], true);
+    assert_eq!(body["protocol"], "openid-connect");
+    assert_eq!(body["publicClient"], false);
+    assert_eq!(body["fullScopeAllowed"], true);
+    assert_eq!(body["standardFlowEnabled"], true);
+    assert_eq!(body["implicitFlowEnabled"], false);
+    assert_eq!(body["clientAuthenticatorType"], "client-secret");
+    assert_ne!(body["id"], "chosen");
+    assert_eq!(
+        body["redirectUris"],
+        json!(["https://a.example/*", "https://b.example/*"])
+    );
+    assert_eq!(body["webOrigins"], json!(["+"]));
+    assert_eq!(body["attributes"], json!({ "flag": "true", "n": "5", "pkce": "S256" }));
+    assert_eq!(db::table("protocol_mapper").count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_ids_are_unique_per_realm(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    realm_row("other").await?;
+
+    created_id(&app, &token, "acme", json!({ "clientId": "web" })).await;
+    created_id(&app, &token, "acme", json!({ "clientId": "Web" })).await;
+    created_id(&app, &token, "other", json!({ "clientId": "web" })).await;
+
+    let response = app
+        .post(clients_path("acme"))
+        .token(&token)
+        .json(json!({ "clientId": "web" }))
+        .await;
+    response.assert_status(409);
+    assert!(response.json()["errorMessage"].is_string());
+    assert_eq!(Client::query().filter(Client::client_id.eq("web")).count().await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn secrets_follow_the_client_type_on_create(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let get = |id: String| {
+        let app = &app;
+        let token = &token;
+        async move { app.get(client_path("acme", &id)).token(token).await.json() }
+    };
+
+    let confidential = get(created_id(&app, &token, "acme", json!({ "clientId": "conf" })).await).await;
+    let secret = confidential["secret"].as_str().expect("a generated secret");
+    assert_eq!(secret.len(), 32);
+    assert!(secret.chars().all(|c| c.is_ascii_alphanumeric()));
+
+    let supplied = get(created_id(&app, &token, "acme", json!({ "clientId": "own", "secret": "mine" })).await).await;
+    assert_eq!(supplied["secret"], "mine");
+
+    for (name, extra) in [
+        ("pub", json!({ "publicClient": true })),
+        ("bearer", json!({ "bearerOnly": true })),
+    ] {
+        let mut body = json!({ "clientId": name, "secret": "ignored" });
+        body.as_object_mut()
+            .expect("an object")
+            .extend(extra.as_object().expect("an object").clone());
+        let client = get(created_id(&app, &token, "acme", body).await).await;
+        assert!(client.get("secret").is_none(), "{name}");
+    }
+    assert_eq!(
+        Client::query()
+            .filter(Client::client_id.eq("pub"))
+            .first()
+            .await?
+            .expect("a client")
+            .secret,
+        None
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_bodies_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let long = "a".repeat(256);
+
+    for body in [
+        json!([]),
+        json!({}),
+        json!({ "clientId": "" }),
+        json!({ "clientId": "   " }),
+        json!({ "clientId": 5 }),
+        json!({ "clientId": long }),
+        json!({ "clientId": "a\u{0}b" }),
+        json!({ "clientId": "a\nb" }),
+        json!({ "clientId": "a", "enabled": "yes" }),
+        json!({ "clientId": "a", "publicClient": 1 }),
+        json!({ "clientId": "a", "name": long }),
+        json!({ "clientId": "a", "name": "x\u{0}" }),
+        json!({ "clientId": "a", "notBefore": "soon" }),
+        json!({ "clientId": "a", "redirectUris": "https://x" }),
+        json!({ "clientId": "a", "redirectUris": [5] }),
+        json!({ "clientId": "a", "redirectUris": [""] }),
+        json!({ "clientId": "a", "webOrigins": [long] }),
+        json!({ "clientId": "a", "attributes": [] }),
+        json!({ "clientId": "a", "attributes": { "k": { "x": 1 } } }),
+        json!({ "clientId": "a", "attributes": { "k": null } }),
+    ] {
+        let response = app.post(clients_path("acme")).token(&token).json(body.clone()).await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string(), "no message for {body}");
+    }
+    app.post(clients_path("acme"))
+        .token(&token)
+        .body("not json")
+        .await
+        .assert_status(400);
+    assert_eq!(
+        Client::query()
+            .filter(Client::realm_id.eq("realm-acme"))
+            .count()
+            .await?,
+        0
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_client_in_an_unknown_realm_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+
+    app.post(clients_path("nope"))
+        .token(&token)
+        .json(json!({ "clientId": "web" }))
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_created_public_client_can_log_in(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    create_signing_key(&acme.id).await?;
+    let user = create!(UserEntity {
+        id: "u1",
+        username: "jo",
+        realm_id: acme.id.clone(),
+        enabled: true,
+        email_constraint: uuid::Uuid::new_v4().to_string()
+    })
+    .await?;
+    set_password(&user.id, "secret").await?;
+
+    created_id(
+        &app,
+        &token,
+        "acme",
+        json!({ "clientId": "web", "publicClient": true, "directAccessGrantsEnabled": true }),
+    )
+    .await;
+
+    app.post("/realms/acme/protocol/openid-connect/token")
+        .form([
+            ("grant_type", "password"),
+            ("client_id", "web"),
+            ("username", "jo"),
+            ("password", "secret"),
+        ])
+        .await
+        .assert_status(200);
 
     Ok(())
 }
