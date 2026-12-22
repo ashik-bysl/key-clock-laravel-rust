@@ -72,7 +72,7 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
 
     let user = UserEntity::query()
         .filter(UserEntity::realm_id.eq(realm.id.as_str()))
-        .filter(UserEntity::username.eq(username))
+        .filter(UserEntity::username.eq(username.trim().to_lowercase()))
         .first()
         .await?;
 
@@ -104,7 +104,7 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
         exp: now + lifespan,
         iat: now,
         jti: uuid::Uuid::new_v4().to_string(),
-        preferred_username: username.to_string(),
+        preferred_username: user.username.clone().unwrap_or_default(),
         realm_access: RealmAccess {
             roles: realm_role_names(&user.id).await?,
         },

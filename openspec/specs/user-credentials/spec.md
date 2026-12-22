@@ -147,8 +147,12 @@ The system SHALL set a new password from the credential in the body. The passwor
 - **THEN** the response is 204 and the old password stops working
 
 #### Scenario: Bad request
-- **WHEN** the password breaks the realm password policy
-- **THEN** the response is 400
+- **WHEN** the password breaks the realm password policy, is empty or over 1000 characters, or the credential type is not `password`
+- **THEN** the response is 400, the `errorMessage` names the failing rule, and the old password keeps working
+
+#### Scenario: User of another realm
+- **WHEN** the user belongs to a different realm or does not exist
+- **THEN** the response is 404
 
 #### Scenario: Server failure
 - **WHEN** the credential cannot be stored
