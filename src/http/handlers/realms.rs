@@ -104,7 +104,7 @@ pub async fn destroy(Params(name): Params<String>) -> laravel::Result<Response> 
     Ok(NoContent.into_response())
 }
 
-fn escape_segment(name: &str) -> String {
+pub fn escape_segment(name: &str) -> String {
     name.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (byte as char).to_string(),

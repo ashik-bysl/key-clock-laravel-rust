@@ -1,5 +1,6 @@
+use app::actions::auth::keys::create_signing_key;
 use app::actions::auth::seed::seed_admin;
-use app::models::{Realm, UserAttribute, UserEntity};
+use app::models::{Client, Realm, UserAttribute, UserEntity};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -436,6 +437,273 @@ async fn count_matches_the_list(app: Application) -> laravel::Result<()> {
         .assert_status(400);
     app.get("/admin/realms/nope/users/count")
         .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+fn users_path(realm: &str) -> String {
+    format!("/admin/realms/{realm}/users")
+}
+
+fn now_millis() -> i64 {
+    jsonwebtoken::get_current_timestamp() as i64 * 1000
+}
+
+#[laravel::test]
+async fn creating_a_user_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.post("/admin/realms/master/users")
+        .json(json!({ "username": "jo" }))
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_creates_a_user(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    let response = app
+        .post(users_path("acme"))
+        .token(&token)
+        .json(json!({
+            "username": "Jo", "email": "Jo@Example.com", "firstName": "Jo", "lastName": "Doe",
+            "emailVerified": true, "attributes": { "k": ["v", "w"], "n": 5 }
+        }))
+        .await;
+    response.assert_status(201);
+
+    let location = response.header("Location").expect("a Location header").to_string();
+    let prefix = format!("{}/admin/realms/acme/users/", laravel::config().app.url);
+    assert!(location.starts_with(&prefix), "{location}");
+
+    let id = location.trim_start_matches(&prefix);
+    let body = app
+        .get(format!("/admin/realms/acme/users/{id}"))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(body["username"], "jo");
+    assert_eq!(body["email"], "jo@example.com");
+    assert_eq!(body["firstName"], "Jo");
+    assert_eq!(body["emailVerified"], true);
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["attributes"]["n"], json!(["5"]));
+    assert_eq!(body["attributes"]["k"].as_array().expect("two values").len(), 2);
+    assert!((now_millis() - body["createdTimestamp"].as_i64().expect("a timestamp")).abs() < 60_000);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_created_user_with_a_password_can_log_in(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    create_signing_key(&acme.id).await?;
+    create!(Client {
+        id: "web-id",
+        client_id: "web",
+        realm_id: acme.id.clone(),
+        enabled: true,
+        public_client: true,
+        direct_access_grants_enabled: true,
+        protocol: "openid-connect",
+    })
+    .await?;
+
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({
+            "username": "jo", "enabled": true,
+            "credentials": [{ "type": "password", "value": "secret", "temporary": false }]
+        }))
+        .await
+        .assert_status(201);
+
+    app.post("/realms/acme/protocol/openid-connect/token")
+        .form([
+            ("grant_type", "password"),
+            ("client_id", "web"),
+            ("username", "jo"),
+            ("password", "secret"),
+        ])
+        .await
+        .assert_status(200);
+    let listed = app.get(users_path("acme")).token(&token).await.json().to_string();
+    assert!(!listed.contains("secret"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_temporary_password_adds_a_required_action(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(
+            json!({ "username": "jo", "credentials": [{ "type": "password", "value": "secret", "temporary": true }] }),
+        )
+        .await
+        .assert_status(201);
+
+    let actions = laravel::db::table("user_required_action")
+        .pluck::<String>("required_action")
+        .await?;
+    assert_eq!(actions, ["UPDATE_PASSWORD"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn usernames_are_case_insensitive_on_create(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "Jo" }))
+        .await
+        .assert_status(201);
+
+    let response = app
+        .post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "jo" }))
+        .await;
+    response.assert_status(409);
+    assert!(response.json()["errorMessage"].is_string());
+    assert_eq!(
+        UserEntity::query()
+            .filter(UserEntity::username.eq("jo"))
+            .count()
+            .await?,
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_same_username_in_another_realm_is_allowed(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    realm_row("other").await?;
+
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "jo" }))
+        .await
+        .assert_status(201);
+    app.post(users_path("other"))
+        .token(&token)
+        .json(json!({ "username": "jo" }))
+        .await
+        .assert_status(201);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn users_without_an_email_never_conflict(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "a" }))
+        .await
+        .assert_status(201);
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "b" }))
+        .await
+        .assert_status(201);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_used_email_is_a_conflict_unless_duplicates_are_allowed(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "a", "email": "x@example.com" }))
+        .await
+        .assert_status(201);
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "b", "email": "X@example.com" }))
+        .await
+        .assert_status(409);
+
+    laravel::db::table("realm")
+        .filter(laravel::db::col("id").eq(acme.id.as_str()))
+        .update(laravel::db::values! { duplicate_emails_allowed: true })
+        .await?;
+
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "b", "email": "x@example.com" }))
+        .await
+        .assert_status(201);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_bodies_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let long = "a".repeat(256);
+
+    for body in [
+        json!([]),
+        json!({}),
+        json!({ "username": "" }),
+        json!({ "username": "   " }),
+        json!({ "username": 5 }),
+        json!({ "username": long }),
+        json!({ "username": "a\u{0}b" }),
+        json!({ "username": "a", "enabled": "yes" }),
+        json!({ "username": "a", "email": "a@" }),
+        json!({ "username": "a", "email": "a@b@c" }),
+        json!({ "username": "a", "firstName": long }),
+        json!({ "username": "a", "attributes": [] }),
+        json!({ "username": "a", "attributes": { "k": { "x": 1 } } }),
+        json!({ "username": "a", "credentials": [{ "type": "password" }] }),
+        json!({ "username": "a", "credentials": "x" }),
+    ] {
+        let response = app.post(users_path("acme")).token(&token).json(body.clone()).await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string(), "no message for {body}");
+    }
+
+    app.post(users_path("acme"))
+        .token(&token)
+        .body("not json")
+        .await
+        .assert_status(400);
+    assert_eq!(UserEntity::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_user_in_an_unknown_realm_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+
+    app.post(users_path("nope"))
+        .token(&token)
+        .json(json!({ "username": "jo" }))
         .await
         .assert_status(404);
 

@@ -1,10 +1,13 @@
 use laravel::prelude::*;
+use serde_json::Value;
 
 use crate::actions::realms::lifecycle::realm_by_name;
+use crate::actions::users::lifecycle::{UserOutcome, create_user};
 use crate::actions::users::lookup::user_in_realm;
-use crate::actions::users::representation::user_json;
+use crate::actions::users::representation::{user_json, username_of, validate};
 use crate::actions::users::search::{self, UserFilter};
 use crate::http::admin_error::admin_error;
+use crate::http::handlers::realms::escape_segment;
 
 pub async fn show(Params((realm_name, user_id)): Params<(String, String)>) -> laravel::Result<Response> {
     let Some(realm) = realm_by_name(&realm_name).await? else {
@@ -94,5 +97,38 @@ pub async fn count(Params(realm_name): Params<String>, Query(params): Query<User
     match search::count(&realm.id, &params.filter()).await? {
         Ok(total) => Ok(Json(total).into_response()),
         Err(message) => Ok(admin_error(400, &message)),
+    }
+}
+
+pub async fn store(Params(realm_name): Params<String>, request: Request) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Ok(body) = request.json::<Value>() else {
+        return Ok(admin_error(400, "The body must be valid JSON."));
+    };
+
+    if let Err(message) = validate(&body) {
+        return Ok(admin_error(400, &message));
+    }
+
+    let body = body.as_object().expect("validated as an object");
+
+    if username_of(body).is_none() {
+        return Ok(admin_error(400, "The username is required."));
+    }
+
+    match create_user(&realm, body).await? {
+        UserOutcome::Saved(id) => Ok(String::new().with_status(201).into_response().with_header(
+            "Location",
+            format!(
+                "{}/admin/realms/{}/users/{id}",
+                laravel::config().app.url,
+                escape_segment(&realm_name)
+            ),
+        )),
+        UserOutcome::NameUsed => Ok(admin_error(409, "User exists with same username.")),
+        UserOutcome::EmailUsed => Ok(admin_error(409, "User exists with same email.")),
     }
 }

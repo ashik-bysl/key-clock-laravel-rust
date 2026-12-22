@@ -23,6 +23,7 @@ pub fn routes(route: &mut Router) {
             route.post("/realms/{realm}/logout-all", realm_logout::store);
             route.delete("/realms/{realm}/sessions/{session}", realm_sessions::destroy);
             route.get("/realms/{realm}/users", users::index);
+            route.post("/realms/{realm}/users", users::store);
             route.get("/realms/{realm}/users/count", users::count);
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.get(
