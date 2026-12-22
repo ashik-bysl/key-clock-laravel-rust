@@ -11,7 +11,7 @@ name = "app"
 
 [dependencies]
 base64 = "0.23.1"
-jsonwebtoken = "12.0.0"
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 laravel-rust = { version = "0.4", features = ["database-postgres", "redis", "sqs"] }
 mimalloc = "0.1"
 pbkdf2 = "0.13.0"
