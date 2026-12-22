@@ -3,7 +3,7 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
-use crate::http::handlers::{realm_logout, realm_sessions, realms, token, whoami};
+use crate::http::handlers::{realm_logout, realm_sessions, realms, token, user_unmanaged_attributes, users, whoami};
 
 pub fn routes(route: &mut Router) {
     route
@@ -22,5 +22,10 @@ pub fn routes(route: &mut Router) {
             route.delete("/realms/{realm}", realms::destroy);
             route.post("/realms/{realm}/logout-all", realm_logout::store);
             route.delete("/realms/{realm}/sessions/{session}", realm_sessions::destroy);
+            route.get("/realms/{realm}/users/{user-id}", users::show);
+            route.get(
+                "/realms/{realm}/users/{user-id}/unmanagedAttributes",
+                user_unmanaged_attributes::show,
+            );
         });
 }
