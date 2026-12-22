@@ -196,3 +196,20 @@ async fn a_client_without_direct_access_grants_is_rejected(app: Application) -> 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn token_attempts_are_throttled(app: Application) -> laravel::Result<()> {
+    for _ in 0..10 {
+        app.post(PATH)
+            .form([("grant_type", "password")])
+            .await
+            .assert_status(400);
+    }
+
+    app.post(PATH)
+        .form([("grant_type", "password")])
+        .await
+        .assert_status(429);
+
+    Ok(())
+}

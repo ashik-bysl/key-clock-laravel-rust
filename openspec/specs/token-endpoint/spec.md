@@ -45,3 +45,7 @@ The system SHALL accept a form body with `grant_type=password`, `client_id`, `us
 #### Scenario: Other grant type
 - **WHEN** `grant_type` is not `password`
 - **THEN** the response is 400 with `error` `unsupported_grant_type`
+
+#### Scenario: Too many attempts
+- **WHEN** a client sends more than 10 token requests in a minute
+- **THEN** the response is 429 and the request is not processed

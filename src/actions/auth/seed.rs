@@ -1,8 +1,9 @@
+use laravel::db;
 use laravel::model::create;
 
 use super::keys::{active_signing_key, create_signing_key};
 use super::password::set_password;
-use crate::models::{Client, KeycloakRole, Realm, UserEntity, UserRoleMapping};
+use crate::models::{Client, Credential, KeycloakRole, Realm, UserEntity, UserRoleMapping};
 
 const REALM: &str = "master";
 const CLIENT: &str = "admin-cli";
@@ -16,6 +17,10 @@ pub struct SeededAdmin {
 }
 
 pub async fn seed_admin(password: &str) -> laravel::Result<SeededAdmin> {
+    db::transaction(async |_| seed(password).await).await
+}
+
+async fn seed(password: &str) -> laravel::Result<SeededAdmin> {
     let realm_id = match Realm::first_where(Realm::name.eq(REALM)).await? {
         Some(realm) => realm.id,
         None => {
@@ -83,18 +88,26 @@ pub async fn seed_admin(password: &str) -> laravel::Result<SeededAdmin> {
     {
         Some(user) => user.id,
         None => {
-            let user = create!(UserEntity {
+            create!(UserEntity {
                 id: uuid::Uuid::new_v4().to_string(),
                 username: USERNAME,
                 realm_id: realm_id.clone(),
                 enabled: true,
             })
-            .await?;
-            set_password(&user.id, password).await?;
-
-            user.id
+            .await?
+            .id
         }
     };
+
+    let has_password = Credential::query()
+        .filter(Credential::user_id.eq(user_id.as_str()))
+        .filter(Credential::r#type.eq("password"))
+        .first()
+        .await?;
+
+    if has_password.is_none() {
+        set_password(&user_id, password).await?;
+    }
 
     let mapped = UserRoleMapping::query()
         .filter(UserRoleMapping::user_id.eq(user_id.as_str()))

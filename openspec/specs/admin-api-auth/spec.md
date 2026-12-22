@@ -30,6 +30,14 @@ The system SHALL require an `Authorization: Bearer` access token on every `/admi
 - **WHEN** the token's `iss` names a realm other than `master`
 - **THEN** the response is 401 with the header `WWW-Authenticate: Bearer`
 
+#### Scenario: Disabled or deleted admin
+- **WHEN** the token's user is disabled or no longer exists in `master`
+- **THEN** the response is 401 with the header `WWW-Authenticate: Bearer`
+
+#### Scenario: Disabled master realm
+- **WHEN** the `master` realm is disabled
+- **THEN** the response is 401 with the header `WWW-Authenticate: Bearer`
+
 #### Scenario: Valid token without the admin role
 - **WHEN** the token is valid but its user lacks the realm role `admin`
 - **THEN** the response is 403

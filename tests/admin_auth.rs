@@ -2,8 +2,8 @@ use app::actions::auth::keys::{SigningKey, active_signing_key, create_signing_ke
 use app::actions::auth::password::set_password;
 use app::actions::auth::seed::seed_admin;
 use app::actions::auth::token::{AccessClaims, RealmAccess, issue, issuer};
-use app::models::{Realm, UserEntity};
-use laravel::model::create;
+use app::models::{Credential, Realm, UserEntity, UserRoleMapping};
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 const TOKEN_PATH: &str = "/realms/master/protocol/openid-connect/token";
@@ -142,6 +142,64 @@ async fn a_user_without_the_admin_role_is_forbidden(app: Application) -> laravel
     let token = token_for(&app, "plain", "plain-pass").await;
 
     app.get("/admin/whoami").token(&token).await.assert_status(403);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_disabled_admin_is_rejected(app: Application) -> laravel::Result<()> {
+    let seeded = seed_admin("password").await?;
+    let token = token_for(&app, "admin", "password").await;
+    let mut user = UserEntity::find_or_fail(seeded.user_id.as_str()).await?;
+    update!(user { enabled: false }).await?;
+
+    app.get("/admin/whoami")
+        .token(&token)
+        .await
+        .assert_status(401)
+        .assert_header("WWW-Authenticate", "Bearer");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_deleted_admin_is_rejected(app: Application) -> laravel::Result<()> {
+    let seeded = seed_admin("password").await?;
+    let token = token_for(&app, "admin", "password").await;
+    UserRoleMapping::query()
+        .filter(UserRoleMapping::user_id.eq(seeded.user_id.as_str()))
+        .delete()
+        .await?;
+    Credential::query()
+        .filter(Credential::user_id.eq(seeded.user_id.as_str()))
+        .delete()
+        .await?;
+    UserEntity::query()
+        .filter(UserEntity::id.eq(seeded.user_id.as_str()))
+        .delete()
+        .await?;
+
+    app.get("/admin/whoami")
+        .token(&token)
+        .await
+        .assert_status(401)
+        .assert_header("WWW-Authenticate", "Bearer");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_token_from_a_disabled_master_realm_is_rejected(app: Application) -> laravel::Result<()> {
+    let seeded = seed_admin("password").await?;
+    let token = token_for(&app, "admin", "password").await;
+    let mut realm = Realm::find_or_fail(seeded.realm_id.as_str()).await?;
+    update!(realm { enabled: false }).await?;
+
+    app.get("/admin/whoami")
+        .token(&token)
+        .await
+        .assert_status(401)
+        .assert_header("WWW-Authenticate", "Bearer");
 
     Ok(())
 }

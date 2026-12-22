@@ -2,7 +2,7 @@ use app::actions::auth::keys::active_signing_key;
 use app::actions::auth::password::check_password;
 use app::actions::auth::roles::realm_role_names;
 use app::actions::auth::seed::seed_admin;
-use app::models::{Client, Component, KeycloakRole, Realm, UserEntity, UserRoleMapping};
+use app::models::{Client, Component, Credential, KeycloakRole, Realm, UserEntity, UserRoleMapping};
 use laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -54,6 +54,21 @@ async fn seeding_twice_creates_no_duplicates(_app: Application) -> laravel::Resu
 
     assert!(check_password(&first.user_id, "password").await?);
     assert!(!check_password(&first.user_id, "another password").await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn seeding_gives_an_admin_without_a_password_one(_app: Application) -> laravel::Result<()> {
+    let first = seed_admin("password").await?;
+    Credential::query()
+        .filter(Credential::user_id.eq(first.user_id.as_str()))
+        .delete()
+        .await?;
+
+    seed_admin("fresh password").await?;
+
+    assert!(check_password(&first.user_id, "fresh password").await?);
 
     Ok(())
 }

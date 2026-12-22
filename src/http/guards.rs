@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use crate::actions::auth::keys::active_signing_key;
 use crate::actions::auth::roles::realm_role_names;
 use crate::actions::auth::token::{issuer, verify};
-use crate::models::Realm;
+use crate::models::{Realm, UserEntity};
 
 const ADMIN_REALM: &str = "master";
 const ADMIN_ROLE: &str = "admin";
@@ -45,7 +45,10 @@ impl RequestGuard for AdminTokens {
             return Err(unauthorized());
         };
 
-        let Some(realm) = Realm::first_where(Realm::name.eq(ADMIN_REALM)).await? else {
+        let Some(realm) = Realm::first_where(Realm::name.eq(ADMIN_REALM))
+            .await?
+            .filter(|realm| realm.enabled)
+        else {
             return Err(unauthorized());
         };
 
@@ -56,6 +59,17 @@ impl RequestGuard for AdminTokens {
         let Some(claims) = verify(&key, &issuer(ADMIN_REALM), token) else {
             return Err(unauthorized());
         };
+
+        let user = UserEntity::query()
+            .filter(UserEntity::id.eq(claims.sub.as_str()))
+            .filter(UserEntity::realm_id.eq(realm.id.as_str()))
+            .first()
+            .await?
+            .filter(|user| user.enabled);
+
+        if user.is_none() {
+            return Err(unauthorized());
+        }
 
         let roles = realm_role_names(&claims.sub).await?;
 

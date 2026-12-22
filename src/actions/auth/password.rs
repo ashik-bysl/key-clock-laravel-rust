@@ -17,6 +17,12 @@ pub fn hash_password(plain: &str, salt: &[u8], iterations: u32) -> Vec<u8> {
     hash
 }
 
+async fn hash_off_thread(plain: &str, salt: Vec<u8>, iterations: u32) -> laravel::Result<Vec<u8>> {
+    let plain = plain.to_string();
+
+    Ok(laravel::task::spawn_blocking(move || hash_password(&plain, &salt, iterations)).await?)
+}
+
 pub async fn set_password(user_id: &str, plain: &str) -> laravel::Result<()> {
     Credential::query()
         .filter(Credential::user_id.eq(user_id))
@@ -25,7 +31,7 @@ pub async fn set_password(user_id: &str, plain: &str) -> laravel::Result<()> {
         .await?;
 
     let salt: [u8; 16] = rand::random();
-    let hash = hash_password(plain, &salt, ITERATIONS);
+    let hash = hash_off_thread(plain, salt.to_vec(), ITERATIONS).await?;
 
     let credential_data = json!({
         "hashIterations": ITERATIONS,
@@ -62,15 +68,15 @@ pub async fn check_password(user_id: &str, plain: &str) -> laravel::Result<bool>
 
     let Some(credential) = credential else {
         // Hash anyway so a missing credential takes as long as a wrong password...
-        hash_password(plain, b"unknown-user-salt", ITERATIONS);
+        hash_off_thread(plain, b"unknown-user-salt".to_vec(), ITERATIONS).await?;
 
         return Ok(false);
     };
 
-    Ok(matches(&credential, plain).unwrap_or(false))
+    Ok(matches(&credential, plain).await.unwrap_or(false))
 }
 
-fn matches(credential: &Credential, plain: &str) -> Option<bool> {
+async fn matches(credential: &Credential, plain: &str) -> Option<bool> {
     let params: Value = serde_json::from_str(credential.credential_data.as_deref()?).ok()?;
     let secret: Value = serde_json::from_str(credential.secret_data.as_deref()?).ok()?;
 
@@ -78,7 +84,7 @@ fn matches(credential: &Credential, plain: &str) -> Option<bool> {
     let salt = STANDARD.decode(secret["salt"].as_str()?).ok()?;
     let expected = STANDARD.decode(secret["value"].as_str()?).ok()?;
 
-    let actual = hash_password(plain, &salt, iterations);
+    let actual = hash_off_thread(plain, salt, iterations).await.ok()?;
 
     Some(constant_time_eq(&actual, &expected))
 }
