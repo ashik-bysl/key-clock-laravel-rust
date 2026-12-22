@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::actions::realms::lifecycle::realm_by_name;
-use crate::actions::users::lifecycle::{UserOutcome, create_user, update_user};
+use crate::actions::users::lifecycle::{UserOutcome, create_user, delete_user, update_user};
 use crate::actions::users::lookup::user_in_realm;
 use crate::actions::users::representation::{user_json, username_of, validate};
 use crate::actions::users::search::{self, UserFilter};
@@ -159,4 +159,18 @@ pub async fn update(
         UserOutcome::NameUsed => Ok(admin_error(409, "User exists with same username.")),
         UserOutcome::EmailUsed => Ok(admin_error(409, "User exists with same email.")),
     }
+}
+
+pub async fn destroy(Params((realm_name, user_id)): Params<(String, String)>) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(user) = user_in_realm(&realm.id, &user_id).await? else {
+        return Ok(admin_error(404, "User not found."));
+    };
+
+    delete_user(&user.id).await?;
+
+    Ok(NoContent.into_response())
 }

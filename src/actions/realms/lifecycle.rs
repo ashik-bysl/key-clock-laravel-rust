@@ -192,8 +192,13 @@ fn purge_rows<'a>(
 
 /// Removes every online and offline session of a realm, with their client sessions.
 pub async fn purge_sessions(realm_id: &str) -> laravel::Result<()> {
+    purge_sessions_where("realm_id", realm_id).await
+}
+
+/// Removes the sessions whose `column` (`realm_id` or `user_id`) equals `value`, with their client sessions.
+pub async fn purge_sessions_where(column: &str, value: &str) -> laravel::Result<()> {
     let offline: Vec<String> = db::table("offline_user_session")
-        .filter(col("realm_id").eq(realm_id))
+        .filter(col(column).eq(value))
         .pluck("user_session_id")
         .await?;
 
@@ -204,8 +209,8 @@ pub async fn purge_sessions(realm_id: &str) -> laravel::Result<()> {
             .await?;
     }
 
-    purge("offline_user_session", "realm_id", realm_id).await?;
-    purge("user_session", "realm_id", realm_id).await
+    purge("offline_user_session", column, value).await?;
+    purge("user_session", column, value).await
 }
 
 /// Removes one session of the realm. Returns false when the realm has no such session.
