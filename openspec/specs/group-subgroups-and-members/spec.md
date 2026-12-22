@@ -43,6 +43,14 @@ The system SHALL create a subgroup under the group, or move an existing group th
 - **WHEN** a child with the name already exists
 - **THEN** the response is 409
 
+#### Scenario: Move into own subtree
+- **WHEN** the body names the group itself or one of its ancestors
+- **THEN** the response is 400 and nothing changes
+
+#### Scenario: Group of another realm
+- **WHEN** the parent or the group named by `id` belongs to a different realm
+- **THEN** the response is 404
+
 ### Requirement: List group members
 `GET /admin/realms/{realm}/groups/{group-id}/members`
 
