@@ -1,5 +1,5 @@
 use laravel::model::create;
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
 
 use crate::models::{Component, ComponentConfig};
@@ -14,7 +14,7 @@ pub struct SigningKey {
 }
 
 pub async fn create_signing_key(realm_id: &str) -> laravel::Result<SigningKey> {
-    let private_key = RsaPrivateKey::new(&mut rand::rng(), 2048).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let private_key = PrivateKey::new(&mut rand::rng(), 2048).map_err(|error| laravel::Error::msg(error.to_string()))?;
     let private_pem = private_key.to_pkcs8_pem(LineEnding::LF).map_err(|error| laravel::Error::msg(error.to_string()))?.to_string();
     let public_pem = private_key.to_public_key().to_public_key_pem(LineEnding::LF).map_err(|error| laravel::Error::msg(error.to_string()))?;
 
