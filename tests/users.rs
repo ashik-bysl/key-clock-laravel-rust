@@ -167,3 +167,277 @@ async fn unmanaged_attributes_lists_every_attribute(app: Application) -> laravel
 
     Ok(())
 }
+
+async fn usernames(app: &Application, token: &str, path: &str) -> Vec<String> {
+    let response = app.get(path).token(token).await;
+    response.assert_status(200);
+
+    response
+        .json()
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|user| user["username"].as_str().expect("a username").to_string())
+        .collect()
+}
+
+async fn person(realm: &Realm, username: &str, email: &str, first: &str, last: &str) -> laravel::Result<UserEntity> {
+    create!(UserEntity {
+        id: format!("id-{username}"),
+        username: username,
+        email: email,
+        first_name: first,
+        last_name: last,
+        realm_id: realm.id.clone(),
+        enabled: true,
+        email_constraint: uuid::Uuid::new_v4().to_string()
+    })
+    .await
+}
+
+#[laravel::test]
+async fn listing_and_counting_users_require_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.get("/admin/realms/master/users").await.assert_status(401);
+    app.get("/admin/realms/master/users/count").await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_lists_the_users_of_a_realm(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    user_row(&acme, "u2", "zed").await?;
+    user_row(&acme, "u1", "amy").await?;
+    user_row(&other, "u3", "intruder").await?;
+    attribute("u1", "k", "v").await?;
+
+    let response = app.get("/admin/realms/acme/users").token(&token).await;
+    response.assert_status(200);
+
+    let users = response.json();
+    assert_eq!(users[0]["username"], "amy");
+    assert_eq!(users[1]["username"], "zed");
+    assert_eq!(users.as_array().expect("an array").len(), 2);
+    assert_eq!(users[0]["attributes"]["k"], json!(["v"]));
+
+    app.get("/admin/realms/nope/users")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn brief_representation_has_only_the_short_fields(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    person(&acme, "jo", "jo@example.com", "Jo", "Doe").await?;
+    attribute("id-jo", "k", "v").await?;
+
+    let response = app
+        .get("/admin/realms/acme/users?briefRepresentation=true")
+        .token(&token)
+        .await;
+    response.assert_status(200);
+
+    let user = &response.json()[0];
+    assert_eq!(user["username"], "jo");
+    assert_eq!(user["lastName"], "Doe");
+    assert!(user.get("attributes").is_none());
+    assert!(user.get("createdTimestamp").is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn paging_values_are_bounded(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    for name in ["a", "b", "c", "d", "e"] {
+        user_row(&acme, &format!("id-{name}"), name).await?;
+    }
+
+    assert_eq!(
+        usernames(&app, &token, "/admin/realms/acme/users?first=1&max=2").await,
+        ["b", "c"]
+    );
+    assert_eq!(
+        usernames(&app, &token, "/admin/realms/acme/users?first=4&max=10").await,
+        ["e"]
+    );
+    for query in ["first=-1", "max=abc", "max=0", "max=-5", "max=999999", "first=999999"] {
+        let found = usernames(&app, &token, &format!("/admin/realms/acme/users?{query}")).await;
+        assert!(found.len() <= 5, "{query}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn filters_match_as_documented(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    person(&acme, "jo", "jo@example.com", "Joanna", "Smith").await?;
+    person(&acme, "joe", "joe@example.org", "Joe", "Jones").await?;
+    person(&acme, "amy", "amy@example.com", "Amy", "Joyce").await?;
+    let list = |query: &str| format!("/admin/realms/acme/users?{query}");
+
+    assert_eq!(usernames(&app, &token, &list("username=jo")).await, ["jo", "joe"]);
+    assert_eq!(usernames(&app, &token, &list("username=jo&exact=true")).await, ["jo"]);
+    assert_eq!(usernames(&app, &token, &list("email=EXAMPLE.ORG")).await, ["joe"]);
+    assert_eq!(
+        usernames(&app, &token, &list("firstName=joe&exact=true")).await,
+        ["joe"]
+    );
+    assert_eq!(usernames(&app, &token, &list("lastName=joy")).await, ["amy"]);
+    assert_eq!(usernames(&app, &token, &list("search=jo")).await, ["amy", "jo", "joe"]);
+    assert_eq!(usernames(&app, &token, &list("search=*oy*")).await, ["amy"]);
+    assert_eq!(usernames(&app, &token, &list("search=%22joe%22")).await, ["joe"]);
+    assert_eq!(usernames(&app, &token, &list("search=smith")).await, ["jo"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn flag_date_attribute_and_idp_filters(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let make = |id: &'static str, username: &'static str, enabled: bool, verified: bool, created: i64| {
+        let realm_id = acme.id.clone();
+        async move {
+            create!(UserEntity {
+                id: id,
+                username: username,
+                realm_id: realm_id,
+                enabled: enabled,
+                email_verified: verified,
+                created_timestamp: created,
+                email_constraint: uuid::Uuid::new_v4().to_string()
+            })
+            .await
+        }
+    };
+    make("1", "old", true, true, 1_600_000_000_000).await?;
+    make("2", "mid", false, false, 1_700_000_000_000).await?;
+    make("3", "new", true, false, 1_800_000_000_000).await?;
+    attribute("1", "team", "red").await?;
+    attribute("1", "tier", "gold").await?;
+    attribute("2", "team", "red").await?;
+    laravel::db::table("federated_identity")
+        .insert(laravel::db::values! { identity_provider: "github", realm_id: acme.id.clone(), federated_user_id: "gh-1", federated_username: "old", user_id: "1" })
+        .await?;
+    let list = |query: &str| format!("/admin/realms/acme/users?{query}");
+
+    assert_eq!(usernames(&app, &token, &list("enabled=false")).await, ["mid"]);
+    assert_eq!(usernames(&app, &token, &list("emailVerified=true")).await, ["old"]);
+    assert_eq!(
+        usernames(&app, &token, &list("createdAfter=1700000000000")).await,
+        ["mid", "new"]
+    );
+    assert_eq!(
+        usernames(&app, &token, &list("createdBefore=1700000000000")).await,
+        ["mid", "old"]
+    );
+    assert_eq!(
+        usernames(&app, &token, &list("createdAfter=2020-09-13&createdBefore=2023-11-14")).await,
+        ["mid", "old"]
+    );
+    assert_eq!(usernames(&app, &token, &list("q=team:red")).await, ["mid", "old"]);
+    assert_eq!(usernames(&app, &token, &list("q=team:red%20tier:gold")).await, ["old"]);
+    assert_eq!(usernames(&app, &token, &list("idpAlias=github")).await, ["old"]);
+    assert_eq!(
+        usernames(&app, &token, &list("idpAlias=github&idpUserId=gh-2")).await,
+        Vec::<String>::new()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unparsable_date_or_q_pair_is_a_400(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    for query in [
+        "createdAfter=yesterday",
+        "createdBefore=2020-13-45",
+        "q=novalue",
+        "q=:x",
+    ] {
+        let response = app.get(format!("/admin/realms/acme/users?{query}")).token(&token).await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string(), "{query}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn filters_treat_wildcards_as_text(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    for name in ["a_b", "axb", "100%"] {
+        user_row(&acme, &format!("id-{name}"), name).await?;
+    }
+    let list = |query: &str| format!("/admin/realms/acme/users?{query}");
+
+    assert_eq!(usernames(&app, &token, &list("username=a_b")).await, ["a_b"]);
+    assert_eq!(usernames(&app, &token, &list("username=%25")).await, ["100%"]);
+    assert_eq!(usernames(&app, &token, &list("search=a_b")).await, ["a_b"]);
+    assert!(
+        usernames(&app, &token, &list("username=%27%20OR%201%3D1%20--"))
+            .await
+            .is_empty()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn usernames_are_case_insensitive(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+
+    assert_eq!(
+        usernames(&app, &token, "/admin/realms/acme/users?username=JO&exact=true").await,
+        ["jo"]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn count_matches_the_list(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    person(&acme, "jo", "jo@example.com", "Jo", "A").await?;
+    person(&acme, "amy", "amy@example.com", "Amy", "B").await?;
+    person(&other, "joe", "joe@example.com", "Joe", "C").await?;
+
+    app.get("/admin/realms/acme/users/count")
+        .token(&token)
+        .await
+        .assert_status(200)
+        .assert_json(json!(2));
+    app.get("/admin/realms/acme/users/count?search=jo")
+        .token(&token)
+        .await
+        .assert_json(json!(1));
+    app.get("/admin/realms/acme/users/count?createdAfter=nope")
+        .token(&token)
+        .await
+        .assert_status(400);
+    app.get("/admin/realms/nope/users/count")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
