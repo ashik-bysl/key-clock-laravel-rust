@@ -15,6 +15,10 @@ pub enum SaveOutcome {
 }
 
 pub async fn realm_by_name(name: &str) -> laravel::Result<Option<Realm>> {
+    if name.contains('\0') {
+        return Ok(None);
+    }
+
     Realm::first_where(Realm::name.eq(name)).await
 }
 

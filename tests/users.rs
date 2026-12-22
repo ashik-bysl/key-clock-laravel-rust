@@ -1298,3 +1298,120 @@ async fn creating_a_user_applies_the_password_policy(app: Application) -> larave
 
     Ok(())
 }
+
+#[laravel::test]
+async fn passwords_keep_their_surrounding_spaces(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = acme_with_login(&token, &app).await?;
+
+    app.put(password_path("acme", "u1"))
+        .token(&token)
+        .json(json!({ "type": "password", "value": " pad secret " }))
+        .await
+        .assert_status(204);
+    password_login(&app, "jo", " pad secret ", 200).await;
+    password_login(&app, "jo", "pad secret", 401).await;
+
+    set_policy(&acme, "length(5)").await?;
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "kim", "credentials": [{ "type": "password", "value": " ab " }] }))
+        .await
+        .assert_status(400);
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "kim", "enabled": true, "credentials": [{ "type": "password", "value": " abc " }] }))
+        .await
+        .assert_status(201);
+    password_login(&app, "kim", " abc ", 200).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn blank_values_clear_a_field_and_a_blank_username_is_a_400(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    person(&acme, "jo", "jo@example.com", "Jo", "Doe").await?;
+
+    app.put(user_path("acme", "id-jo"))
+        .token(&token)
+        .json(json!({ "email": "", "firstName": "", "attributes": { "k": [""] } }))
+        .await
+        .assert_status(204);
+
+    let body = app.get(user_path("acme", "id-jo")).token(&token).await.json();
+    assert!(body.get("email").is_none());
+    assert!(body.get("firstName").is_none());
+    assert_eq!(body["lastName"], "Doe");
+    assert_eq!(body["attributes"]["k"], json!([""]));
+
+    app.put(user_path("acme", "id-jo"))
+        .token(&token)
+        .json(json!({ "username": "" }))
+        .await
+        .assert_status(400);
+    app.put(user_path("acme", "id-jo"))
+        .token(&token)
+        .json(json!({ "username": "  " }))
+        .await
+        .assert_status(400);
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "kim", "email": "" }))
+        .await
+        .assert_status(201);
+    app.post(users_path("acme"))
+        .token(&token)
+        .json(json!({ "username": "lee", "email": "" }))
+        .await
+        .assert_status(201);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nul_in_a_filter_or_path_is_never_a_500(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+
+    for query in [
+        "username=a%00b",
+        "search=a%00b",
+        "q=k:a%00b",
+        "idpAlias=a%00b",
+        "idpUserId=a%00b",
+        "email=a%00b",
+    ] {
+        app.get(format!("/admin/realms/acme/users?{query}"))
+            .token(&token)
+            .await
+            .assert_status(400);
+        app.get(format!("/admin/realms/acme/users/count?{query}"))
+            .token(&token)
+            .await
+            .assert_status(400);
+    }
+    app.get("/admin/realms/acme/users/a%00b")
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.get("/admin/realms/a%00b/users")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_user_logs_in_with_any_case_of_the_username(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    acme_with_login(&token, &app).await?;
+
+    password_login(&app, "JO", "old-secret", 200).await;
+    password_login(&app, " Jo ", "old-secret", 200).await;
+
+    Ok(())
+}

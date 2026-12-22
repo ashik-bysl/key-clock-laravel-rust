@@ -54,6 +54,21 @@ pub async fn count(realm_id: &str, filter: &UserFilter) -> laravel::Result<Resul
 }
 
 fn build(realm_id: &str, filter: &UserFilter) -> Result<db::Builder, String> {
+    let texts = [
+        &filter.username,
+        &filter.email,
+        &filter.first_name,
+        &filter.last_name,
+        &filter.search,
+        &filter.idp_alias,
+        &filter.idp_user_id,
+        &filter.q,
+    ];
+
+    if texts.into_iter().flatten().any(|text| text.contains('\0')) {
+        return Err("Filter values cannot contain NUL.".to_string());
+    }
+
     let mut query = db::table("user_entity").filter(col("realm_id").eq(realm_id));
 
     for (column, value) in [

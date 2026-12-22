@@ -6,6 +6,7 @@ use crate::actions::auth::password_policy;
 use crate::actions::realms::lifecycle::realm_by_name;
 use crate::actions::users::lifecycle::reset_password;
 use crate::actions::users::lookup::user_in_realm;
+use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
 
 const LONGEST_PASSWORD: usize = 1000;
@@ -22,7 +23,7 @@ pub async fn update(
         return Ok(admin_error(404, "User not found."));
     };
 
-    let Ok(body) = request.json::<Value>() else {
+    let Ok(body) = raw_json(&request).ok_or(()) else {
         return Ok(admin_error(400, "The body must be valid JSON."));
     };
 

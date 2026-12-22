@@ -2,7 +2,7 @@ use laravel::db::{self, col, values};
 use laravel::model::create;
 use serde_json::{Map, Value};
 
-use super::representation::{email_of, present, scalar_text, username_of};
+use super::representation::{clears_email, email_of, present, scalar_text, username_of};
 use crate::actions::auth::password::set_password;
 use crate::actions::auth::password_policy;
 use crate::actions::realms::lifecycle::{purge, purge_sessions_where};
@@ -52,8 +52,14 @@ pub async fn create_user(realm: &Realm, body: &Map<String, Value>) -> laravel::R
             } else {
                 uuid::Uuid::new_v4().to_string()
             },
-            first_name: present(body, "firstName").and_then(Value::as_str).map(str::to_string),
-            last_name: present(body, "lastName").and_then(Value::as_str).map(str::to_string),
+            first_name: present(body, "firstName")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string),
+            last_name: present(body, "lastName")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string),
             realm_id: realm.id.clone(),
             enabled: present(body, "enabled").and_then(Value::as_bool).unwrap_or(false),
             email_verified: present(body, "emailVerified").and_then(Value::as_bool).unwrap_or(false),
@@ -206,11 +212,19 @@ pub async fn update_user(realm: &Realm, user: &UserEntity, body: &Map<String, Va
 
         for (key, column) in [("firstName", "first_name"), ("lastName", "last_name")] {
             if let Some(text) = present(body, key).and_then(Value::as_str) {
+                let text = Some(text).filter(|text| !text.is_empty());
+
                 match column {
                     "first_name" => row().update(values! { first_name: text }).await?,
                     _ => row().update(values! { last_name: text }).await?,
                 };
             }
+        }
+
+        if clears_email(body) && user.email.is_some() {
+            row()
+                .update(values! { email: None::<String>, email_constraint: uuid::Uuid::new_v4().to_string() })
+                .await?;
         }
 
         if let Some(enabled) = present(body, "enabled").and_then(Value::as_bool) {

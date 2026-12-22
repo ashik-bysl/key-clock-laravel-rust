@@ -1,12 +1,12 @@
 use laravel::http::NoContent;
 use laravel::prelude::*;
-use serde_json::Value;
 
 use crate::actions::realms::lifecycle::realm_by_name;
 use crate::actions::users::lifecycle::{UserOutcome, create_user, delete_user, update_user};
 use crate::actions::users::lookup::user_in_realm;
 use crate::actions::users::representation::{user_json, username_of, validate};
 use crate::actions::users::search::{self, UserFilter};
+use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
 use crate::http::handlers::realms::escape_segment;
 
@@ -106,7 +106,7 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
         return Ok(admin_error(404, "Realm not found."));
     };
 
-    let Ok(body) = request.json::<Value>() else {
+    let Ok(body) = raw_json(&request).ok_or(()) else {
         return Ok(admin_error(400, "The body must be valid JSON."));
     };
 
@@ -147,7 +147,7 @@ pub async fn update(
         return Ok(admin_error(404, "User not found."));
     };
 
-    let Ok(body) = request.json::<Value>() else {
+    let Ok(body) = raw_json(&request).ok_or(()) else {
         return Ok(admin_error(400, "The body must be valid JSON."));
     };
 

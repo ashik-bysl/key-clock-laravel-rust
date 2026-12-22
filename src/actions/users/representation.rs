@@ -59,7 +59,10 @@ pub fn validate(body: &Value) -> Result<(), String> {
     }
 
     if let Some(value) = present(body, "email") {
-        let email = value.as_str().map(normalize).filter(|email| valid_email(email));
+        let email = value
+            .as_str()
+            .map(normalize)
+            .filter(|email| email.is_empty() || valid_email(email));
 
         if email.is_none() {
             return Err("Invalid email.".to_string());
@@ -108,7 +111,20 @@ pub fn username_of(body: &Map<String, Value>) -> Option<String> {
 }
 
 pub fn email_of(body: &Map<String, Value>) -> Option<String> {
-    present(body, "email").and_then(Value::as_str).map(normalize)
+    present(body, "email")
+        .and_then(Value::as_str)
+        .map(normalize)
+        .filter(|email| !email.is_empty())
+}
+
+pub fn clears_email(body: &Map<String, Value>) -> bool {
+    present(body, "email")
+        .and_then(Value::as_str)
+        .is_some_and(email_of_blank)
+}
+
+fn email_of_blank(email: &str) -> bool {
+    normalize(email).is_empty()
 }
 
 fn valid_username(name: &str) -> bool {
