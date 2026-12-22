@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::actions::auth::MASTER_REALM;
-use crate::actions::realms::lifecycle::{SaveOutcome, create_realm, realm_by_name, update_realm};
+use crate::actions::realms::lifecycle::{SaveOutcome, create_realm, delete_realm, realm_by_name, update_realm};
 use crate::actions::realms::representation::{realm_json, validate};
 use crate::http::admin_error::admin_error;
 use crate::models::Realm;
@@ -84,4 +84,18 @@ pub async fn update(Params(name): Params<String>, request: Request) -> laravel::
         SaveOutcome::NameUsed => Ok(admin_error(409, "A realm with that name already exists.")),
         SaveOutcome::Saved => Ok(NoContent.into_response()),
     }
+}
+
+pub async fn destroy(Params(name): Params<String>) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    if name == MASTER_REALM {
+        return Ok(admin_error(400, "The master realm cannot be deleted."));
+    }
+
+    delete_realm(&realm.id).await?;
+
+    Ok(NoContent.into_response())
 }
