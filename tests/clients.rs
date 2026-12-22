@@ -1024,3 +1024,113 @@ async fn the_master_admin_client_cannot_be_deleted(app: Application) -> laravel:
 
     Ok(())
 }
+
+async fn login_status(app: &Application, expected: u16) {
+    app.post("/realms/acme/protocol/openid-connect/token")
+        .form([
+            ("grant_type", "password"),
+            ("client_id", "web"),
+            ("username", "jo"),
+            ("password", "secret"),
+        ])
+        .await
+        .assert_status(expected);
+}
+
+#[laravel::test]
+async fn switching_the_client_type_keeps_the_secret_in_step(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    create_signing_key(&acme.id).await?;
+    let user = create!(UserEntity {
+        id: "u1",
+        username: "jo",
+        realm_id: acme.id.clone(),
+        enabled: true,
+        email_constraint: uuid::Uuid::new_v4().to_string()
+    })
+    .await?;
+    set_password(&user.id, "secret").await?;
+    let id = created_id(
+        &app,
+        &token,
+        "acme",
+        json!({ "clientId": "web", "directAccessGrantsEnabled": true }),
+    )
+    .await;
+    let stored = || async {
+        Client::query()
+            .filter(Client::id.eq(id.as_str()))
+            .first()
+            .await
+            .map(|c| c.expect("a client").secret)
+    };
+    assert!(stored().await?.is_some());
+
+    app.put(client_path("acme", &id))
+        .token(&token)
+        .json(json!({ "publicClient": true, "secret": "x" }))
+        .await
+        .assert_status(204);
+    assert_eq!(stored().await?, None);
+    login_status(&app, 200).await;
+
+    app.put(client_path("acme", &id))
+        .token(&token)
+        .json(json!({ "publicClient": false, "secret": "x" }))
+        .await
+        .assert_status(204);
+    let secret = stored().await?.expect("a generated secret");
+    assert_eq!(secret.len(), 32);
+    assert_ne!(secret, "x");
+    let body = app.get(client_path("acme", &id)).token(&token).await.json();
+    assert_eq!(body["secret"], secret.as_str());
+
+    app.put(client_path("acme", &id))
+        .token(&token)
+        .json(json!({ "name": "Renamed" }))
+        .await
+        .assert_status(204);
+    assert_eq!(stored().await?, Some(secret));
+
+    app.put(client_path("acme", &id))
+        .token(&token)
+        .json(json!({ "bearerOnly": true }))
+        .await
+        .assert_status(204);
+    assert_eq!(stored().await?, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_master_admin_client_cannot_be_locked_out(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let admin_cli = Client::query()
+        .filter(Client::client_id.eq("admin-cli"))
+        .first()
+        .await?
+        .expect("the seeded admin client");
+    let path = client_path("master", &admin_cli.id);
+
+    for body in [
+        json!({ "enabled": false }),
+        json!({ "directAccessGrantsEnabled": false }),
+        json!({ "publicClient": false }),
+        json!({ "bearerOnly": true }),
+        json!({ "clientId": "renamed" }),
+    ] {
+        let response = app.put(&path).token(&token).json(body.clone()).await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string(), "{body}");
+    }
+
+    app.put(&path)
+        .token(&token)
+        .json(json!({ "clientId": "admin-cli", "enabled": true, "publicClient": true, "name": "CLI" }))
+        .await
+        .assert_status(204);
+    admin_token(&app).await?;
+
+    Ok(())
+}

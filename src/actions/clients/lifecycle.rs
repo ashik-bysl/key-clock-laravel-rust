@@ -253,6 +253,17 @@ pub async fn update_client(
             row().update(values! { surrogate_auth_required: value }).await?;
         }
 
+        let public_client = flag("publicClient").unwrap_or(client.public_client);
+        let bearer_only = flag("bearerOnly").unwrap_or(client.bearer_only);
+
+        if public_client || bearer_only {
+            if client.secret.is_some() {
+                row().update(values! { secret: None::<String> }).await?;
+            }
+        } else if client.secret.is_none() {
+            row().update(values! { secret: generate_secret() }).await?;
+        }
+
         write_collections(&client.id, body).await
     })
     .await;

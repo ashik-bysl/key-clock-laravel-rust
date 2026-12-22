@@ -1,5 +1,6 @@
 use laravel::http::NoContent;
 use laravel::prelude::*;
+use serde_json::{Map, Value};
 
 use crate::actions::auth::MASTER_REALM;
 use crate::actions::clients::lifecycle::{ClientOutcome, create_client, delete_client, update_client};
@@ -10,6 +11,7 @@ use crate::actions::realms::lifecycle::realm_by_name;
 use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
 use crate::http::handlers::realms::escape_segment;
+use crate::models::Client;
 
 const ADMIN_CLIENT: &str = "admin-cli";
 
@@ -114,7 +116,16 @@ pub async fn update(
         return Ok(admin_error(400, &message));
     }
 
-    match update_client(&realm, &client, body.as_object().expect("validated as an object")).await? {
+    let body = body.as_object().expect("validated as an object");
+
+    if is_admin_client(&realm.name, &client) && locks_out_admin(body) {
+        return Ok(admin_error(
+            400,
+            "The admin console client must stay enabled, public and open to direct grants.",
+        ));
+    }
+
+    match update_client(&realm, &client, body).await? {
         ClientOutcome::Saved(_) => Ok(NoContent.into_response()),
         ClientOutcome::IdUsed => Ok(admin_error(409, "Client already exists.")),
     }
@@ -129,11 +140,27 @@ pub async fn destroy(Params((realm_name, client_uuid)): Params<(String, String)>
         return Ok(admin_error(404, "Client not found."));
     };
 
-    if realm.name.as_deref() == Some(MASTER_REALM) && client.client_id.as_deref() == Some(ADMIN_CLIENT) {
+    if is_admin_client(&realm.name, &client) {
         return Ok(admin_error(400, "Cannot delete the admin console client."));
     }
 
     delete_client(&client.id).await?;
 
     Ok(NoContent.into_response())
+}
+
+fn is_admin_client(realm_name: &Option<String>, client: &Client) -> bool {
+    realm_name.as_deref() == Some(MASTER_REALM) && client.client_id.as_deref() == Some(ADMIN_CLIENT)
+}
+
+/// The token endpoint serves the admin only through this client, so a change that stops it would end all admin access.
+fn locks_out_admin(body: &Map<String, Value>) -> bool {
+    let is = |key: &str, wanted: bool| body.get(key).and_then(Value::as_bool) == Some(wanted);
+    let renamed = client_id_of(body).is_some_and(|id| id != ADMIN_CLIENT);
+
+    renamed
+        || is("enabled", false)
+        || is("directAccessGrantsEnabled", false)
+        || is("publicClient", false)
+        || is("bearerOnly", true)
 }
