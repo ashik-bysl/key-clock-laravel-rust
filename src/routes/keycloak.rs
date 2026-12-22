@@ -34,6 +34,7 @@ pub fn routes(route: &mut Router) {
             route.post("/realms/{realm}/groups/{group-id}/children", group_children::store);
             route.get("/realms/{realm}/groups/count", groups::count);
             route.get("/realms/{realm}/groups/{group-id}", groups::show);
+            route.put("/realms/{realm}/groups/{group-id}", groups::update);
             route.get("/realms/{realm}/clients", clients::index);
             route.post("/realms/{realm}/clients", clients::store);
             route.get("/realms/{realm}/clients/{client-uuid}", clients::show);

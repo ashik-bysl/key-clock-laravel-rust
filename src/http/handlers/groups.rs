@@ -2,7 +2,7 @@ use laravel::http::NoContent;
 use laravel::prelude::*;
 use serde_json::{Map, Value};
 
-use crate::actions::groups::lifecycle::{GroupOutcome, create_group};
+use crate::actions::groups::lifecycle::{GroupOutcome, create_group, update_group};
 use crate::actions::groups::lookup::group_in_realm;
 use crate::actions::groups::representation::{View, group_json, groups_json, name_of, validate};
 use crate::actions::groups::search::{self, GroupFilter};
@@ -135,7 +135,7 @@ pub fn valid_body(request: &Request) -> Result<Map<String, Value>, Response> {
 pub fn outcome_response(outcome: GroupOutcome, realm_name: &str) -> laravel::Result<Response> {
     Ok(match outcome {
         GroupOutcome::Created(id) => created_response(realm_name, &id),
-        GroupOutcome::Moved => NoContent.into_response(),
+        GroupOutcome::Saved => NoContent.into_response(),
         GroupOutcome::NameUsed => admin_error(409, "Sibling group exists with same name."),
         GroupOutcome::NotFound => admin_error(404, "Group not found."),
         GroupOutcome::Cycle => admin_error(400, "A group cannot be moved into itself or its descendants."),
@@ -150,5 +150,31 @@ pub fn created_response(realm_name: &str, id: &str) -> Response {
             laravel::config().app.url,
             escape_segment(realm_name)
         ),
+    )
+}
+
+pub async fn update(
+    Params((realm_name, group_id)): Params<(String, String)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(group) = group_in_realm(&realm.id, &group_id).await? else {
+        return Ok(admin_error(404, "Group not found."));
+    };
+
+    let Some(body) = raw_json(&request) else {
+        return Ok(admin_error(400, "The body must be valid JSON."));
+    };
+
+    if let Err(message) = validate(&body) {
+        return Ok(admin_error(400, &message));
+    }
+
+    outcome_response(
+        update_group(&group, body.as_object().expect("validated as an object")).await?,
+        &realm_name,
     )
 }

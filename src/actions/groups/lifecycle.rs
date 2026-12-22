@@ -9,7 +9,7 @@ use crate::models::{KeycloakGroup, Realm};
 
 pub enum GroupOutcome {
     Created(String),
-    Moved,
+    Saved,
     NameUsed,
     NotFound,
     Cycle,
@@ -67,7 +67,7 @@ async fn move_group(realm: &Realm, parent_id: &str, id: &str) -> laravel::Result
     };
 
     if group.parent_group == parent_id {
-        return Ok(GroupOutcome::Moved);
+        return Ok(GroupOutcome::Saved);
     }
 
     let tree = Tree::load(&realm.id).await?;
@@ -88,7 +88,7 @@ async fn move_group(realm: &Realm, parent_id: &str, id: &str) -> laravel::Result
         .await;
 
     match moved {
-        Ok(_) => Ok(GroupOutcome::Moved),
+        Ok(_) => Ok(GroupOutcome::Saved),
         Err(error) if db::is_unique_violation(&error) => Ok(GroupOutcome::NameUsed),
         Err(error) => Err(error),
     }
@@ -128,4 +128,38 @@ pub async fn replace_attributes(group_id: &str, attributes: &Map<String, Value>)
     }
 
     Ok(())
+}
+
+/// Renames the group and replaces its attributes, for the keys the body carries. The parent never changes.
+pub async fn update_group(group: &KeycloakGroup, body: &Map<String, Value>) -> laravel::Result<GroupOutcome> {
+    let new_name = name_of(body).filter(|name| Some(name.as_str()) != group.name.as_deref());
+    let realm_id = group.realm_id.as_deref().unwrap_or_default();
+
+    if let Some(name) = &new_name
+        && sibling_named(realm_id, &group.parent_group, name, Some(&group.id)).await?
+    {
+        return Ok(GroupOutcome::NameUsed);
+    }
+
+    let saved = db::transaction(async |_| {
+        if let Some(name) = &new_name {
+            db::table("keycloak_group")
+                .filter(col("id").eq(group.id.as_str()))
+                .update(values! { name: name.as_str() })
+                .await?;
+        }
+
+        if let Some(Value::Object(attributes)) = present(body, "attributes") {
+            replace_attributes(&group.id, attributes).await?;
+        }
+
+        Ok(())
+    })
+    .await;
+
+    match saved {
+        Ok(()) => Ok(GroupOutcome::Saved),
+        Err(error) if db::is_unique_violation(&error) => Ok(GroupOutcome::NameUsed),
+        Err(error) => Err(error),
+    }
 }
