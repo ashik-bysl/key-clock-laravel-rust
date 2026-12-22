@@ -1,5 +1,5 @@
 use app::actions::auth::seed::seed_admin;
-use app::models::{KeycloakGroup, Realm};
+use app::models::{KeycloakGroup, KeycloakRole, Realm, UserEntity};
 use laravel::db::{self, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -919,6 +919,172 @@ async fn updating_a_group_of_another_realm_or_an_unknown_group_is_a_404(app: App
         app.get(group_path("other", "g1")).token(&token).await.json()["name"],
         "theirs"
     );
+
+    Ok(())
+}
+
+async fn snapshot() -> laravel::Result<Vec<(String, u64)>> {
+    let tables = db::query!("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")
+        .select_as::<String>()
+        .await?;
+    let mut counts = Vec::new();
+
+    for table in tables {
+        counts.push((table.clone(), db::table(table.as_str()).count().await?));
+    }
+
+    Ok(counts)
+}
+
+async fn shared_rows(realm: &Realm) -> laravel::Result<()> {
+    create!(KeycloakRole {
+        id: "role",
+        name: "member",
+        realm_id: realm.id.clone(),
+        realm: realm.id.clone()
+    })
+    .await?;
+    create!(UserEntity {
+        id: "user",
+        username: "jo",
+        realm_id: realm.id.clone(),
+        enabled: true,
+        email_constraint: uuid::Uuid::new_v4().to_string()
+    })
+    .await?;
+
+    Ok(())
+}
+
+/// A three-level tree `root > mid > leaf`, each group with an attribute, a role mapping, and the shared user as member.
+async fn filled_tree(realm: &Realm, name: &str) -> laravel::Result<()> {
+    let mut parent = TOP.to_string();
+
+    for level in ["root", "mid", "leaf"] {
+        let id = format!("{level}-{name}");
+        group_row(realm, &id, &format!("{level}-{name}"), &parent).await?;
+        group_attribute(&id, "k", "v").await?;
+        db::table("group_role_mapping")
+            .insert(values! { role_id: "role", group_id: id.clone() })
+            .await?;
+        db::table("user_group_membership")
+            .insert(values! { group_id: id.clone(), user_id: "user" })
+            .await?;
+        db::table("fed_user_group_membership")
+            .insert(values! { group_id: id.clone(), user_id: "fed", realm_id: realm.id.clone() })
+            .await?;
+        parent = id;
+    }
+    db::table("realm_default_groups")
+        .insert(values! { realm_id: realm.id.clone(), group_id: format!("mid-{name}") })
+        .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_group_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.delete("/admin/realms/master/groups/x").await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_group_removes_the_subtree_and_its_rows(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    shared_rows(&acme).await?;
+    filled_tree(&acme, "keeper").await?;
+    let before = snapshot().await?;
+    filled_tree(&acme, "goner").await?;
+    assert_ne!(snapshot().await?, before);
+
+    app.delete(group_path("acme", "root-goner"))
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    assert_eq!(snapshot().await?, before);
+    for id in ["root-goner", "mid-goner", "leaf-goner"] {
+        app.get(group_path("acme", id)).token(&token).await.assert_status(404);
+    }
+    app.get(group_path("acme", "leaf-keeper"))
+        .token(&token)
+        .await
+        .assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_middle_group_keeps_its_ancestors(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    shared_rows(&acme).await?;
+    filled_tree(&acme, "one").await?;
+
+    app.delete(group_path("acme", "mid-one"))
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    app.get(group_path("acme", "root-one"))
+        .token(&token)
+        .await
+        .assert_status(200);
+    assert_eq!(
+        app.get(group_path("acme", "root-one")).token(&token).await.json()["subGroupCount"],
+        0
+    );
+    app.get(group_path("acme", "leaf-one"))
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_group_of_another_realm_or_an_unknown_group_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    group_row(&other, "g1", "theirs", TOP).await?;
+
+    app.delete(group_path("acme", "g1"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete(group_path("acme", "nope"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete(group_path("nope", "g1"))
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    app.get(group_path("other", "g1"))
+        .token(&token)
+        .await
+        .assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_realm_still_works_with_groups(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let before = snapshot().await?;
+    let acme = realm_row("acme").await?;
+    shared_rows(&acme).await?;
+    filled_tree(&acme, "one").await?;
+
+    app.delete("/admin/realms/acme").token(&token).await.assert_status(204);
+
+    assert_eq!(snapshot().await?, before);
 
     Ok(())
 }

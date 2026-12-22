@@ -2,7 +2,7 @@ use laravel::http::NoContent;
 use laravel::prelude::*;
 use serde_json::{Map, Value};
 
-use crate::actions::groups::lifecycle::{GroupOutcome, create_group, update_group};
+use crate::actions::groups::lifecycle::{GroupOutcome, create_group, delete_group, update_group};
 use crate::actions::groups::lookup::group_in_realm;
 use crate::actions::groups::representation::{View, group_json, groups_json, name_of, validate};
 use crate::actions::groups::search::{self, GroupFilter};
@@ -177,4 +177,18 @@ pub async fn update(
         update_group(&group, body.as_object().expect("validated as an object")).await?,
         &realm_name,
     )
+}
+
+pub async fn destroy(Params((realm_name, group_id)): Params<(String, String)>) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(group) = group_in_realm(&realm.id, &group_id).await? else {
+        return Ok(admin_error(404, "Group not found."));
+    };
+
+    delete_group(&realm.id, &group.id).await?;
+
+    Ok(NoContent.into_response())
 }

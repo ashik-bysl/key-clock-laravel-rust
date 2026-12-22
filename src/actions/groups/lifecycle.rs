@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use super::lookup::group_in_realm;
 use super::representation::{name_of, present, scalar_text};
 use super::tree::{TOP_LEVEL, Tree};
+use crate::actions::realms::lifecycle::purge;
 use crate::models::{KeycloakGroup, Realm};
 
 pub enum GroupOutcome {
@@ -162,4 +163,22 @@ pub async fn update_group(group: &KeycloakGroup, body: &Map<String, Value>) -> l
         Err(error) if db::is_unique_violation(&error) => Ok(GroupOutcome::NameUsed),
         Err(error) => Err(error),
     }
+}
+
+/// Deletes the group, every group below it, and the rows that belong to them. `purge` stops at
+/// self-references, so each group goes on its own, deepest first.
+pub async fn delete_group(realm_id: &str, group_id: &str) -> laravel::Result<()> {
+    let tree = Tree::load(realm_id).await?;
+    let mut doomed = tree.descendants(group_id);
+    doomed.reverse();
+    doomed.push(group_id.to_string());
+
+    db::transaction(async |_| {
+        for id in &doomed {
+            purge("keycloak_group", "id", id).await?;
+        }
+
+        Ok(())
+    })
+    .await
 }
