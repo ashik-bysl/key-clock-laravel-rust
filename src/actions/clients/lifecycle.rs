@@ -3,6 +3,7 @@ use laravel::model::create;
 use serde_json::{Map, Value};
 
 use super::representation::{client_id_of, present, scalar_text};
+use crate::actions::realms::lifecycle::purge;
 use crate::models::{Client, Realm};
 
 const SECRET_LENGTH: usize = 32;
@@ -269,4 +270,8 @@ pub async fn update_client(
         }
         Err(error) => Err(error),
     }
+}
+
+pub async fn delete_client(client_uuid: &str) -> laravel::Result<()> {
+    purge("client", "id", client_uuid).await
 }

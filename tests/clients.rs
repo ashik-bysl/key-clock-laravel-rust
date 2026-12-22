@@ -1,7 +1,7 @@
 use app::actions::auth::keys::create_signing_key;
 use app::actions::auth::password::set_password;
 use app::actions::auth::seed::seed_admin;
-use app::models::{Client, Realm, UserEntity};
+use app::models::{Client, ClientSession, KeycloakRole, Realm, UserEntity, UserSession};
 use laravel::db::{self, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -811,6 +811,216 @@ async fn updating_a_client_of_another_realm_or_an_unknown_client_is_a_404(app: A
 
     let body = app.get(client_path("other", "c1")).token(&token).await.json();
     assert!(body.get("name").is_none());
+
+    Ok(())
+}
+
+async fn snapshot() -> laravel::Result<Vec<(String, u64)>> {
+    let tables = db::query!("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")
+        .select_as::<String>()
+        .await?;
+    let mut counts = Vec::new();
+
+    for table in tables {
+        counts.push((table.clone(), db::table(table.as_str()).count().await?));
+    }
+
+    Ok(counts)
+}
+
+async fn shared_rows(realm: &Realm) -> laravel::Result<()> {
+    db::table("client_scope")
+        .insert(values! { id: "scope", name: "profile", realm_id: realm.id.clone() })
+        .await?;
+    create!(UserSession {
+        id: "session",
+        realm_id: realm.id.clone(),
+        user_id: "nobody"
+    })
+    .await?;
+    db::table("offline_user_session")
+        .insert(values! {
+            user_session_id: "offline", user_id: "nobody", realm_id: realm.id.clone(),
+            created_on: 1, offline_flag: "1", last_session_refresh: 1
+        })
+        .await?;
+
+    Ok(())
+}
+
+async fn filled_client(realm: &Realm, name: &str) -> laravel::Result<Client> {
+    let id = |kind: &str| format!("{kind}-{name}");
+    let client = client_row(realm, &id("client"), name).await?;
+
+    db::table("client_attributes")
+        .insert(values! { client_id: client.id.clone(), name: "k", value: "v" })
+        .await?;
+    db::table("redirect_uris")
+        .insert(values! { client_id: client.id.clone(), value: "https://a" })
+        .await?;
+    db::table("web_origins")
+        .insert(values! { client_id: client.id.clone(), value: "https://a" })
+        .await?;
+    db::table("protocol_mapper")
+        .insert(values! { id: id("mapper"), name: "m", protocol: "openid-connect", protocol_mapper_name: "x", client_id: client.id.clone() })
+        .await?;
+    db::table("client_scope_client")
+        .insert(values! { client_id: client.id.clone(), scope_id: "scope", default_scope: true })
+        .await?;
+    db::table("client_auth_flow_bindings")
+        .insert(values! { client_id: client.id.clone(), binding_name: "browser_flow" })
+        .await?;
+    create!(KeycloakRole {
+        id: id("role"),
+        name: "manage",
+        client_role: true,
+        client: client.id.clone(),
+        client_realm_constraint: client.id.clone(),
+        realm_id: realm.id.clone()
+    })
+    .await?;
+    db::table("scope_mapping")
+        .insert(values! { client_id: client.id.clone(), role_id: id("role") })
+        .await?;
+    create!(ClientSession {
+        id: id("client-session"),
+        client_id: client.id.clone(),
+        session_id: "session",
+        realm_id: realm.id.clone()
+    })
+    .await?;
+    db::table("offline_client_session")
+        .insert(values! {
+            user_session_id: "offline", client_id: client.id.clone(), offline_flag: "1",
+            client_storage_provider: id("local"), external_client_id: "local"
+        })
+        .await?;
+
+    Ok(client)
+}
+
+#[laravel::test]
+async fn deleting_a_client_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.delete("/admin/realms/master/clients/x").await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_client_removes_everything_that_belongs_to_it(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    shared_rows(&acme).await?;
+    filled_client(&acme, "keeper").await?;
+    let before = snapshot().await?;
+    filled_client(&acme, "goner").await?;
+    assert_ne!(snapshot().await?, before);
+
+    app.delete(client_path("acme", "client-goner"))
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    assert_eq!(snapshot().await?, before);
+    app.get(client_path("acme", "client-goner"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.get(client_path("acme", "client-keeper"))
+        .token(&token)
+        .await
+        .assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_deleted_client_cannot_log_in(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    create_signing_key(&acme.id).await?;
+    let user = create!(UserEntity {
+        id: "u1",
+        username: "jo",
+        realm_id: acme.id.clone(),
+        enabled: true,
+        email_constraint: uuid::Uuid::new_v4().to_string()
+    })
+    .await?;
+    set_password(&user.id, "secret").await?;
+    let id = created_id(
+        &app,
+        &token,
+        "acme",
+        json!({ "clientId": "web", "publicClient": true, "directAccessGrantsEnabled": true }),
+    )
+    .await;
+    let login = || {
+        app.post("/realms/acme/protocol/openid-connect/token").form([
+            ("grant_type", "password"),
+            ("client_id", "web"),
+            ("username", "jo"),
+            ("password", "secret"),
+        ])
+    };
+    login().await.assert_status(200);
+
+    app.delete(client_path("acme", &id))
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    login().await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_client_of_another_realm_or_an_unknown_client_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&other, "c1", "web").await?;
+
+    app.delete(client_path("acme", "c1"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete(client_path("acme", "nope"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete(client_path("nope", "c1"))
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    app.get(client_path("other", "c1"))
+        .token(&token)
+        .await
+        .assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_master_admin_client_cannot_be_deleted(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let admin_cli = Client::query()
+        .filter(Client::client_id.eq("admin-cli"))
+        .first()
+        .await?
+        .expect("the seeded admin client");
+
+    let response = app.delete(client_path("master", &admin_cli.id)).token(&token).await;
+    response.assert_status(400);
+    assert!(response.json()["errorMessage"].is_string());
+    app.get(client_path("master", &admin_cli.id))
+        .token(&token)
+        .await
+        .assert_status(200);
 
     Ok(())
 }

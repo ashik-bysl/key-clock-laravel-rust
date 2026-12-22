@@ -31,6 +31,7 @@ pub fn routes(route: &mut Router) {
             route.post("/realms/{realm}/clients", clients::store);
             route.get("/realms/{realm}/clients/{client-uuid}", clients::show);
             route.put("/realms/{realm}/clients/{client-uuid}", clients::update);
+            route.delete("/realms/{realm}/clients/{client-uuid}", clients::destroy);
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);
             route.delete("/realms/{realm}/users/{user-id}", users::destroy);

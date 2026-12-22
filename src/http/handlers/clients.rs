@@ -1,7 +1,8 @@
 use laravel::http::NoContent;
 use laravel::prelude::*;
 
-use crate::actions::clients::lifecycle::{ClientOutcome, create_client, update_client};
+use crate::actions::auth::MASTER_REALM;
+use crate::actions::clients::lifecycle::{ClientOutcome, create_client, delete_client, update_client};
 use crate::actions::clients::lookup::client_in_realm;
 use crate::actions::clients::representation::{client_id_of, client_json, validate};
 use crate::actions::clients::search::{self, ClientFilter};
@@ -9,6 +10,8 @@ use crate::actions::realms::lifecycle::realm_by_name;
 use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
 use crate::http::handlers::realms::escape_segment;
+
+const ADMIN_CLIENT: &str = "admin-cli";
 
 pub async fn show(Params((realm_name, client_uuid)): Params<(String, String)>) -> laravel::Result<Response> {
     let Some(realm) = realm_by_name(&realm_name).await? else {
@@ -115,4 +118,22 @@ pub async fn update(
         ClientOutcome::Saved(_) => Ok(NoContent.into_response()),
         ClientOutcome::IdUsed => Ok(admin_error(409, "Client already exists.")),
     }
+}
+
+pub async fn destroy(Params((realm_name, client_uuid)): Params<(String, String)>) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(client) = client_in_realm(&realm.id, &client_uuid).await? else {
+        return Ok(admin_error(404, "Client not found."));
+    };
+
+    if realm.name.as_deref() == Some(MASTER_REALM) && client.client_id.as_deref() == Some(ADMIN_CLIENT) {
+        return Ok(admin_error(400, "Cannot delete the admin console client."));
+    }
+
+    delete_client(&client.id).await?;
+
+    Ok(NoContent.into_response())
 }
