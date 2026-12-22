@@ -1,11 +1,11 @@
 use laravel::db;
 use laravel::model::create;
 
+use super::MASTER_REALM;
 use super::keys::{active_signing_key, create_signing_key};
 use super::password::set_password;
 use crate::models::{Client, Credential, KeycloakRole, Realm, UserEntity, UserRoleMapping};
 
-const REALM: &str = "master";
 const CLIENT: &str = "admin-cli";
 const USERNAME: &str = "admin";
 const ROLE: &str = "admin";
@@ -21,12 +21,12 @@ pub async fn seed_admin(password: &str) -> laravel::Result<SeededAdmin> {
 }
 
 async fn seed(password: &str) -> laravel::Result<SeededAdmin> {
-    let realm_id = match Realm::first_where(Realm::name.eq(REALM)).await? {
+    let realm_id = match Realm::first_where(Realm::name.eq(MASTER_REALM)).await? {
         Some(realm) => realm.id,
         None => {
             create!(Realm {
                 id: uuid::Uuid::new_v4().to_string(),
-                name: REALM,
+                name: MASTER_REALM,
                 enabled: true,
                 access_token_lifespan: 60,
             })
@@ -64,6 +64,7 @@ async fn seed(password: &str) -> laravel::Result<SeededAdmin> {
     let role_id = match KeycloakRole::query()
         .filter(KeycloakRole::realm_id.eq(realm_id.as_str()))
         .filter(KeycloakRole::name.eq(ROLE))
+        .filter(KeycloakRole::client_role.eq(false))
         .first()
         .await?
     {

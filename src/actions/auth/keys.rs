@@ -65,6 +65,7 @@ pub async fn active_signing_key(realm_id: &str) -> laravel::Result<Option<Signin
         .filter(Component::realm_id.eq(realm_id))
         .filter(Component::provider_id.eq(PROVIDER_ID))
         .filter(Component::provider_type.eq(PROVIDER_TYPE))
+        .order_by(Component::id)
         .get()
         .await?;
 

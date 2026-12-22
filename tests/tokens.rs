@@ -1,7 +1,7 @@
 use app::actions::auth::keys::{SigningKey, active_signing_key, create_signing_key};
 use app::actions::auth::roles::realm_role_names;
 use app::actions::auth::token::{AccessClaims, RealmAccess, issue, verify};
-use app::models::{KeycloakRole, Realm, UserEntity, UserRoleMapping};
+use app::models::{Component, ComponentConfig, KeycloakRole, Realm, UserEntity, UserRoleMapping};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jsonwebtoken::{EncodingKey, Header};
@@ -134,7 +134,8 @@ async fn realm_role_names_lists_mapped_realm_roles(_app: Application) -> laravel
     let realm = realm("master").await?;
     let user = create!(UserEntity {
         id: "user-1",
-        username: "admin"
+        username: "admin",
+        realm_id: realm.id.clone()
     })
     .await?;
     let admin = create!(KeycloakRole {
@@ -166,4 +167,57 @@ async fn the_issuer_is_built_from_the_app_url(_app: Application) {
     let expected = format!("{}/realms/master", laravel::config().app.url);
 
     assert_eq!(app::actions::auth::token::issuer("master"), expected);
+}
+
+#[laravel::test]
+async fn equal_priority_keys_pick_the_same_key_every_time(_app: Application) -> laravel::Result<()> {
+    let realm = realm("master").await?;
+    let first = create_signing_key(&realm.id).await?;
+    let smallest = "00000000-0000-0000-0000-000000000000";
+
+    create!(Component {
+        id: smallest,
+        name: "rsa-generated",
+        parent_id: realm.id.clone(),
+        provider_id: "rsa-generated",
+        provider_type: "org.keycloak.keys.KeyProvider",
+        realm_id: realm.id.clone(),
+    })
+    .await?;
+    for (name, value) in [
+        ("privateKey", first.private_pem.as_str()),
+        ("publicKey", first.public_pem.as_str()),
+        ("priority", "100"),
+        ("active", "true"),
+        ("enabled", "true"),
+    ] {
+        create!(ComponentConfig {
+            id: uuid::Uuid::new_v4().to_string(),
+            component_id: smallest,
+            name: name,
+            value: value,
+        })
+        .await?;
+    }
+
+    assert_eq!(active_signing_key(&realm.id).await?.expect("a key").kid, smallest);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn component_config_values_are_not_serialized(_app: Application) -> laravel::Result<()> {
+    let key = key().await?;
+    let config = ComponentConfig::query()
+        .filter(ComponentConfig::component_id.eq(key.kid.as_str()))
+        .filter(ComponentConfig::name.eq("privateKey"))
+        .first()
+        .await?
+        .expect("a private key row");
+
+    let json = serde_json::to_value(&config).expect("serializes");
+
+    assert!(json.get("value").is_none());
+
+    Ok(())
 }
