@@ -1,9 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::models::KeycloakGroup;
 
 /// The parent column of a top-level group.
 pub const TOP_LEVEL: &str = " ";
+
+/// The deepest hierarchy the API builds; bounds recursion in listings and the cost of paths.
+pub const MAX_DEPTH: usize = 100;
 
 /// Every group of a realm, loaded once, so paths and subtrees need no further queries.
 pub struct Tree {
@@ -75,19 +78,64 @@ impl Tree {
         format!("/{}", names.join("/"))
     }
 
-    /// Every group below `id`, parents before children.
+    /// Every group below `id`, parents before children. Safe on stored cycles.
     pub fn descendants(&self, id: &str) -> Vec<String> {
-        let mut found = Vec::new();
+        let mut found: Vec<String> = Vec::new();
+        let mut seen = HashSet::from([id.to_string()]);
         let mut pending = vec![id.to_string()];
 
         while let Some(next) = pending.pop() {
             for child in self.children(&next) {
-                found.push(child.id.clone());
-                pending.push(child.id.clone());
+                if seen.insert(child.id.clone()) {
+                    found.push(child.id.clone());
+                    pending.push(child.id.clone());
+                }
             }
         }
 
         found
+    }
+
+    /// Levels from the top to `id`, counting both; a top-level group has depth 1.
+    pub fn depth(&self, id: &str) -> usize {
+        let mut depth = 0;
+        let mut current = Some(id);
+
+        while let Some(group) = current {
+            depth += 1;
+
+            if depth > self.groups.len() {
+                break;
+            }
+
+            current = self.parent_id(group);
+        }
+
+        depth
+    }
+
+    /// Levels in the subtree rooted at `id`, counting `id`; a leaf has height 1.
+    pub fn height(&self, id: &str) -> usize {
+        let mut seen = HashSet::from([id.to_string()]);
+        let mut level = vec![id.to_string()];
+        let mut height = 0;
+
+        while !level.is_empty() {
+            height += 1;
+            let mut next = Vec::new();
+
+            for parent in &level {
+                for child in self.children(parent) {
+                    if seen.insert(child.id.clone()) {
+                        next.push(child.id.clone());
+                    }
+                }
+            }
+
+            level = next;
+        }
+
+        height
     }
 
     /// True when `id` is `ancestor` itself or lies below it.

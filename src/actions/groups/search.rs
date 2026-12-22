@@ -6,6 +6,7 @@ use super::tree::TOP_LEVEL;
 
 const DEFAULT_MAX: i64 = 100;
 const LARGEST_MAX: i64 = 1000;
+const MOST_Q_PAIRS: usize = 20;
 
 #[derive(Default)]
 pub struct GroupFilter {
@@ -42,6 +43,7 @@ pub async fn find(
 
     let groups = query
         .order_by("name")
+        .order_by("id")
         .limit(max as u64)
         .offset(first as u64)
         .get::<KeycloakGroup>()
@@ -86,6 +88,10 @@ fn build(realm_id: &str, top: bool, filter: &GroupFilter) -> Result<db::Builder,
     }
 
     if let Some(q) = &filter.q {
+        if q.split_whitespace().count() > MOST_Q_PAIRS {
+            return Err(format!("At most {MOST_Q_PAIRS} attribute pairs are allowed."));
+        }
+
         for pair in q.split_whitespace() {
             let (name, value) = pair
                 .split_once(':')

@@ -1088,3 +1088,139 @@ async fn deleting_a_realm_still_works_with_groups(app: Application) -> laravel::
 
     Ok(())
 }
+
+#[laravel::test]
+async fn the_hierarchy_has_a_depth_limit(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let mut parent = TOP.to_string();
+    for depth in 1..=100 {
+        let id = format!("d{depth}");
+        group_row(&acme, &id, &format!("level{depth}"), &parent).await?;
+        parent = id;
+    }
+
+    let response = app
+        .post(children_path("acme", "d100"))
+        .token(&token)
+        .json(json!({ "name": "too-deep" }))
+        .await;
+    response.assert_status(400);
+    assert!(response.json()["errorMessage"].is_string());
+    app.post(children_path("acme", "d99"))
+        .token(&token)
+        .json(json!({ "name": "fits" }))
+        .await
+        .assert_status(201);
+
+    group_row(&acme, "other-root", "other", TOP).await?;
+    group_row(&acme, "other-kid", "kid", "other-root").await?;
+    app.post(children_path("acme", "d99"))
+        .token(&token)
+        .json(json!({ "id": "other-root" }))
+        .await
+        .assert_status(400);
+    app.post(children_path("acme", "d98"))
+        .token(&token)
+        .json(json!({ "id": "other-kid" }))
+        .await
+        .assert_status(204);
+    assert_eq!(
+        app.get(group_path("acme", "other-kid")).token(&token).await.json()["parentId"],
+        "d98"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_hierarchy_deeper_than_the_limit_does_not_crash_the_list(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let mut parent = TOP.to_string();
+    for depth in 1..=1500 {
+        let id = format!("d{depth}");
+        group_row(&acme, &id, &format!("level{depth}"), &parent).await?;
+        parent = id;
+    }
+
+    app.get("/admin/realms/acme/groups")
+        .token(&token)
+        .await
+        .assert_status(200);
+    app.get(group_path("acme", "d1500"))
+        .token(&token)
+        .await
+        .assert_status(200);
+    app.delete(group_path("acme", "d1"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(db::table("keycloak_group").count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_cycle_in_stored_data_cannot_hang_a_delete(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    group_row(&acme, "a", "a", "b").await?;
+    group_row(&acme, "b", "b", "a").await?;
+
+    app.delete(group_path("acme", "a"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    app.get(group_path("acme", "a")).token(&token).await.assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn filtered_paging_is_stable_when_names_repeat(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    for index in 0..30 {
+        group_row(&acme, &format!("p{index:02}"), &format!("parent{index:02}"), TOP).await?;
+        group_row(&acme, &format!("g{index:02}"), "admins", &format!("p{index:02}")).await?;
+    }
+    let mut seen = Vec::new();
+    for first in (0..30).step_by(7) {
+        let page = app
+            .get(format!("/admin/realms/acme/groups?search=admins&first={first}&max=7"))
+            .token(&token)
+            .await
+            .json();
+        seen.extend(
+            page.as_array()
+                .expect("an array")
+                .iter()
+                .map(|group| group["id"].as_str().expect("an id").to_string()),
+        );
+    }
+    seen.sort();
+    seen.dedup();
+
+    assert_eq!(seen.len(), 30);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_number_of_q_pairs_is_capped(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let pairs = |count: usize| (0..count).map(|n| format!("k{n}:v")).collect::<Vec<_>>().join("%20");
+
+    app.get(format!("/admin/realms/acme/groups?q={}", pairs(20)))
+        .token(&token)
+        .await
+        .assert_status(200);
+    app.get(format!("/admin/realms/acme/groups?q={}", pairs(21)))
+        .token(&token)
+        .await
+        .assert_status(400);
+
+    Ok(())
+}

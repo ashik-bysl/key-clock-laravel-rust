@@ -138,6 +138,7 @@ pub fn outcome_response(outcome: GroupOutcome, realm_name: &str) -> laravel::Res
         GroupOutcome::Saved => NoContent.into_response(),
         GroupOutcome::NameUsed => admin_error(409, "Sibling group exists with same name."),
         GroupOutcome::NotFound => admin_error(404, "Group not found."),
+        GroupOutcome::TooDeep => admin_error(400, "Groups can be nested at most 100 levels deep."),
         GroupOutcome::Cycle => admin_error(400, "A group cannot be moved into itself or its descendants."),
     })
 }
@@ -174,7 +175,7 @@ pub async fn update(
     }
 
     outcome_response(
-        update_group(&group, body.as_object().expect("validated as an object")).await?,
+        update_group(&realm.id, &group.id, body.as_object().expect("validated as an object")).await?,
         &realm_name,
     )
 }
@@ -188,7 +189,9 @@ pub async fn destroy(Params((realm_name, group_id)): Params<(String, String)>) -
         return Ok(admin_error(404, "Group not found."));
     };
 
-    delete_group(&realm.id, &group.id).await?;
+    if !delete_group(&realm.id, &group.id).await? {
+        return Ok(admin_error(404, "Group not found."));
+    }
 
     Ok(NoContent.into_response())
 }

@@ -23,11 +23,11 @@ The system SHALL return the group hierarchy (name and id), filtered by `search`,
 - **THEN** the response is 200 with an empty list
 
 #### Scenario: Unparsable filter
-- **WHEN** a `q` pair is not `key:value`, or a filter holds a NUL
+- **WHEN** a `q` pair is not `key:value`, `q` has more than 20 pairs, or a filter holds a NUL
 - **THEN** the response is 400
 
 #### Scenario: Filters search every depth
-- **WHEN** `search`, `exact` or `q` is given
+- **WHEN** `search` or `q` is given (`exact` makes `search` an equality match)
 - **THEN** the response is a flat list of matching groups of any depth, each with its `path`
 
 ### Requirement: Create a top-level group
@@ -50,6 +50,10 @@ The system SHALL create a top-level group from the representation.
 #### Scenario: Duplicate name
 - **WHEN** a sibling group already has the name
 - **THEN** the response is 409 and nothing changes
+
+#### Scenario: Too deep
+- **WHEN** a new group or a move would nest groups more than 100 levels
+- **THEN** the response is 400
 
 #### Scenario: Unknown group
 - **WHEN** the body names an `id` that is not a group of the realm

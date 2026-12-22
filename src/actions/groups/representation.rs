@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use laravel::db::{self, col};
 use serde_json::{Map, Value, json};
 
-use super::tree::Tree;
+use super::tree::{MAX_DEPTH, Tree};
 use crate::models::KeycloakGroup;
 
 /// How much of a group to show.
@@ -46,11 +46,17 @@ pub async fn groups_json(groups: &[&KeycloakGroup], tree: &Tree, view: View) -> 
 
     Ok(groups
         .iter()
-        .map(|group| render(group, tree, &attributes, view))
+        .map(|group| render(group, tree, &attributes, view, 1))
         .collect())
 }
 
-fn render(group: &KeycloakGroup, tree: &Tree, attributes: &HashMap<String, Map<String, Value>>, view: View) -> Value {
+fn render(
+    group: &KeycloakGroup,
+    tree: &Tree,
+    attributes: &HashMap<String, Map<String, Value>>,
+    view: View,
+    level: usize,
+) -> Value {
     let mut out = Map::new();
 
     out.insert("id".to_string(), json!(group.id));
@@ -72,13 +78,13 @@ fn render(group: &KeycloakGroup, tree: &Tree, attributes: &HashMap<String, Map<S
         }
     }
 
-    if view.nest {
+    if view.nest && level < MAX_DEPTH {
         let children = tree.children(&group.id);
 
         if !children.is_empty() {
             let nested: Vec<Value> = children
                 .iter()
-                .map(|child| render(child, tree, attributes, view))
+                .map(|child| render(child, tree, attributes, view, level + 1))
                 .collect();
 
             out.insert("subGroups".to_string(), Value::Array(nested));
