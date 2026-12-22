@@ -4,7 +4,8 @@ use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
-    clients, realm_logout, realm_sessions, realms, token, user_password, user_unmanaged_attributes, users, whoami,
+    clients, groups, realm_logout, realm_sessions, realms, token, user_password, user_unmanaged_attributes, users,
+    whoami,
 };
 
 pub fn routes(route: &mut Router) {
@@ -27,6 +28,7 @@ pub fn routes(route: &mut Router) {
             route.get("/realms/{realm}/users", users::index);
             route.post("/realms/{realm}/users", users::store);
             route.get("/realms/{realm}/users/count", users::count);
+            route.get("/realms/{realm}/groups/{group-id}", groups::show);
             route.get("/realms/{realm}/clients", clients::index);
             route.post("/realms/{realm}/clients", clients::store);
             route.get("/realms/{realm}/clients/{client-uuid}", clients::show);
