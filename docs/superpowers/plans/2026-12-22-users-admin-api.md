@@ -122,7 +122,7 @@ Filter rules (decided here):
 
 - [ ] **Step 1: Write failing tests**:
   - `creating_a_user_requires_a_token`: 401.
-  - `an_admin_creates_a_user`: body with username `Jo`, email `Jo@Example.com`, names, `enabled`, `attributes {"k":["v"]}` → 201, `Location` ends with `/users/{id}`, empty body; the created user reads back with `username == "jo"`, `email == "jo@example.com"`, `createdTimestamp` within the last minute, attributes stored; `enabled` defaults to `true` when absent (Keycloak default is `false`; we follow the spec's silence with `true` is wrong — assert `false` when absent, matching Keycloak).
+  - `an_admin_creates_a_user`: body with username `Jo`, email `Jo@Example.com`, names, `enabled`, `attributes {"k":["v"]}` → 201, `Location` ends with `/users/{id}`, empty body; the created user reads back with `username == "jo"`, `email == "jo@example.com"`, `createdTimestamp` within the last minute, attributes stored; `enabled` is `false` when absent from the body (Keycloak's default).
   - `a_created_user_with_a_password_can_log_in`: body with `credentials: [{"type":"password","value":"secret","temporary":false}]` in realm `acme` that has a signing key and a public client with direct access grants → the token endpoint returns 200; the stored password is not in any later response.
   - `a_temporary_password_adds_a_required_action`: `temporary: true` → a `user_required_action` row `UPDATE_PASSWORD`.
   - `usernames_are_case_insensitive` (create half): `Jo` then `jo` → 409.
