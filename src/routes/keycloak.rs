@@ -3,7 +3,7 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
-use crate::http::handlers::{token, whoami};
+use crate::http::handlers::{realms, token, whoami};
 
 pub fn routes(route: &mut Router) {
     route
@@ -15,5 +15,7 @@ pub fn routes(route: &mut Router) {
         .middleware(Authenticate::via::<AdminTokens>())
         .group(|route| {
             route.get("/whoami", whoami::show);
+            route.get("/realms", realms::index);
+            route.get("/realms/{realm}", realms::show);
         });
 }

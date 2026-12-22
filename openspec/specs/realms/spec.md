@@ -35,6 +35,14 @@ The system SHALL create a realm from a full realm representation. The realm name
 - **WHEN** the body is not a valid realm representation
 - **THEN** the response is 400
 
+#### Scenario: Blank or slash name
+- **WHEN** the posted name is blank or contains `/`
+- **THEN** the response is 400 and nothing is created
+
+#### Scenario: Signing key created
+- **WHEN** a realm is created
+- **THEN** the realm has one active signing key, so a login in it never fails for lack of a key
+
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot create realms
 - **THEN** the response is 403
@@ -73,6 +81,10 @@ The system SHALL update the top-level fields of the realm. Nested users, roles, 
 - **WHEN** the update renames the realm to a name already in use
 - **THEN** the response is 409
 
+#### Scenario: Master realm renamed
+- **WHEN** the update renames the `master` realm
+- **THEN** the response is 400 and the name is unchanged
+
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage the realm
 - **THEN** the response is 403
@@ -91,8 +103,8 @@ The system SHALL delete the realm.
 - **THEN** the response is 404
 
 #### Scenario: Realm cannot be deleted
-- **WHEN** the request is invalid for this realm
-- **THEN** the response is 400
+- **WHEN** the realm is `master`
+- **THEN** the response is 400 and the realm remains
 
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage the realm
