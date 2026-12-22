@@ -1,4 +1,5 @@
 mod inspire;
+mod seed_admin;
 
 use laravel::schedule::{self, Schedule};
 
