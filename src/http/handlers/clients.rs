@@ -1,6 +1,7 @@
+use laravel::http::NoContent;
 use laravel::prelude::*;
 
-use crate::actions::clients::lifecycle::{ClientOutcome, create_client};
+use crate::actions::clients::lifecycle::{ClientOutcome, create_client, update_client};
 use crate::actions::clients::lookup::client_in_realm;
 use crate::actions::clients::representation::{client_id_of, client_json, validate};
 use crate::actions::clients::search::{self, ClientFilter};
@@ -86,6 +87,32 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
                 escape_segment(&realm_name)
             ),
         )),
+        ClientOutcome::IdUsed => Ok(admin_error(409, "Client already exists.")),
+    }
+}
+
+pub async fn update(
+    Params((realm_name, client_uuid)): Params<(String, String)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(client) = client_in_realm(&realm.id, &client_uuid).await? else {
+        return Ok(admin_error(404, "Client not found."));
+    };
+
+    let Some(body) = raw_json(&request) else {
+        return Ok(admin_error(400, "The body must be valid JSON."));
+    };
+
+    if let Err(message) = validate(&body) {
+        return Ok(admin_error(400, &message));
+    }
+
+    match update_client(&realm, &client, body.as_object().expect("validated as an object")).await? {
+        ClientOutcome::Saved(_) => Ok(NoContent.into_response()),
         ClientOutcome::IdUsed => Ok(admin_error(409, "Client already exists.")),
     }
 }

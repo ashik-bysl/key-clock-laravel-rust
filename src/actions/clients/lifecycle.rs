@@ -139,3 +139,134 @@ fn generate_secret() -> String {
         .map(|_| SECRET_ALPHABET[rand::random::<u32>() as usize % SECRET_ALPHABET.len()] as char)
         .collect()
 }
+
+pub async fn update_client(
+    realm: &Realm,
+    client: &Client,
+    body: &Map<String, Value>,
+) -> laravel::Result<ClientOutcome> {
+    let new_client_id = client_id_of(body).filter(|id| Some(id.as_str()) != client.client_id.as_deref());
+
+    if let Some(id) = &new_client_id
+        && client_id_taken(&realm.id, id, Some(&client.id)).await?
+    {
+        return Ok(ClientOutcome::IdUsed);
+    }
+
+    let text = |key: &str| {
+        present(body, key)
+            .and_then(Value::as_str)
+            .map(|text| Some(text.to_string()).filter(|text| !text.is_empty()))
+    };
+    let flag = |key: &str| present(body, key).and_then(Value::as_bool);
+    let number = |key: &str| present(body, key).and_then(Value::as_i64).map(|n| n as i32);
+
+    let saved = db::transaction(async |_| {
+        let row = || db::table("client").filter(col("id").eq(client.id.as_str()));
+
+        if let Some(id) = &new_client_id {
+            row().update(values! { client_id: id.as_str() }).await?;
+        }
+
+        if let Some(value) = text("name") {
+            row().update(values! { name: value }).await?;
+        }
+
+        if let Some(value) = text("description") {
+            row().update(values! { description: value }).await?;
+        }
+
+        if let Some(value) = text("rootUrl") {
+            row().update(values! { root_url: value }).await?;
+        }
+
+        if let Some(value) = text("baseUrl") {
+            row().update(values! { base_url: value }).await?;
+        }
+
+        if let Some(value) = text("adminUrl") {
+            row().update(values! { management_url: value }).await?;
+        }
+
+        if let Some(value) = text("protocol") {
+            row().update(values! { protocol: value }).await?;
+        }
+
+        if let Some(value) = text("clientAuthenticatorType") {
+            row().update(values! { client_authenticator_type: value }).await?;
+        }
+
+        if let Some(value) = number("notBefore") {
+            row().update(values! { not_before: value }).await?;
+        }
+
+        if let Some(value) = number("nodeReRegistrationTimeout") {
+            row().update(values! { node_rereg_timeout: value }).await?;
+        }
+
+        if let Some(value) = flag("enabled") {
+            row().update(values! { enabled: value }).await?;
+        }
+
+        if let Some(value) = flag("alwaysDisplayInConsole") {
+            row().update(values! { always_display_in_console: value }).await?;
+        }
+
+        if let Some(value) = flag("bearerOnly") {
+            row().update(values! { bearer_only: value }).await?;
+        }
+
+        if let Some(value) = flag("consentRequired") {
+            row().update(values! { consent_required: value }).await?;
+        }
+
+        if let Some(value) = flag("standardFlowEnabled") {
+            row().update(values! { standard_flow_enabled: value }).await?;
+        }
+
+        if let Some(value) = flag("implicitFlowEnabled") {
+            row().update(values! { implicit_flow_enabled: value }).await?;
+        }
+
+        if let Some(value) = flag("directAccessGrantsEnabled") {
+            row().update(values! { direct_access_grants_enabled: value }).await?;
+        }
+
+        if let Some(value) = flag("serviceAccountsEnabled") {
+            row().update(values! { service_accounts_enabled: value }).await?;
+        }
+
+        if let Some(value) = flag("publicClient") {
+            row().update(values! { public_client: value }).await?;
+        }
+
+        if let Some(value) = flag("frontchannelLogout") {
+            row().update(values! { frontchannel_logout: value }).await?;
+        }
+
+        if let Some(value) = flag("fullScopeAllowed") {
+            row().update(values! { full_scope_allowed: value }).await?;
+        }
+
+        if let Some(value) = flag("surrogateAuthRequired") {
+            row().update(values! { surrogate_auth_required: value }).await?;
+        }
+
+        write_collections(&client.id, body).await
+    })
+    .await;
+
+    match saved {
+        Ok(()) => Ok(ClientOutcome::Saved(client.id.clone())),
+        Err(error)
+            if db::is_unique_violation(&error)
+                && match &new_client_id {
+                    Some(id) => client_id_taken(&realm.id, id, Some(&client.id)).await?,
+                    None => false,
+                } =>
+        {
+            Ok(ClientOutcome::IdUsed)
+        }
+        Err(error) => Err(error),
+    }
+}

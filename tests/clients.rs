@@ -602,3 +602,215 @@ async fn a_created_public_client_can_log_in(app: Application) -> laravel::Result
 
     Ok(())
 }
+
+#[laravel::test]
+async fn updating_a_client_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.put("/admin/realms/master/clients/x")
+        .json(json!({}))
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_updates_a_client(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    create!(Client {
+        id: "c1",
+        client_id: "web",
+        realm_id: acme.id.clone(),
+        name: "Old",
+        description: "Keep me",
+        root_url: "https://old.example",
+        enabled: true,
+        protocol: "openid-connect",
+    })
+    .await?;
+
+    app.put(client_path("acme", "c1"))
+        .token(&token)
+        .json(json!({
+            "clientId": " site ", "name": "New", "rootUrl": "", "enabled": false, "publicClient": true,
+            "directAccessGrantsEnabled": true, "notBefore": 7, "id": "other-id", "protocolMappers": [{ "name": "x" }]
+        }))
+        .await
+        .assert_status(204);
+
+    let body = app.get(client_path("acme", "c1")).token(&token).await.json();
+    assert_eq!(body["id"], "c1");
+    assert_eq!(body["clientId"], "site");
+    assert_eq!(body["name"], "New");
+    assert_eq!(body["description"], "Keep me");
+    assert!(body.get("rootUrl").is_none());
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["publicClient"], true);
+    assert_eq!(body["directAccessGrantsEnabled"], true);
+    assert_eq!(body["notBefore"], 7);
+    assert_eq!(db::table("protocol_mapper").count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn collections_replace_on_update(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", "web").await?;
+    app.put(client_path("acme", "c1"))
+        .token(&token)
+        .json(json!({
+            "redirectUris": ["https://a", "https://b"], "webOrigins": ["https://o"], "attributes": { "a": "1", "b": "2" }
+        }))
+        .await
+        .assert_status(204);
+
+    app.put(client_path("acme", "c1"))
+        .token(&token)
+        .json(json!({ "name": "Only a name" }))
+        .await
+        .assert_status(204);
+    let body = app.get(client_path("acme", "c1")).token(&token).await.json();
+    assert_eq!(body["redirectUris"], json!(["https://a", "https://b"]));
+    assert_eq!(body["attributes"], json!({ "a": "1", "b": "2" }));
+
+    app.put(client_path("acme", "c1"))
+        .token(&token)
+        .json(json!({ "redirectUris": ["https://c", "https://c"], "webOrigins": [], "attributes": { "c": "3" } }))
+        .await
+        .assert_status(204);
+    let body = app.get(client_path("acme", "c1")).token(&token).await.json();
+    assert_eq!(body["redirectUris"], json!(["https://c"]));
+    assert_eq!(body["webOrigins"], json!([]));
+    assert_eq!(body["attributes"], json!({ "c": "3" }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_ids_are_unique_per_realm_on_update(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c1", "web").await?;
+    client_row(&acme, "c2", "mobile").await?;
+    client_row(&other, "c3", "api").await?;
+
+    app.put(client_path("acme", "c2"))
+        .token(&token)
+        .json(json!({ "clientId": "web", "name": "Changed" }))
+        .await
+        .assert_status(409);
+    let body = app.get(client_path("acme", "c2")).token(&token).await.json();
+    assert_eq!(body["clientId"], "mobile");
+    assert!(body.get("name").is_none());
+
+    app.put(client_path("acme", "c2"))
+        .token(&token)
+        .json(json!({ "clientId": "mobile", "name": "Same id" }))
+        .await
+        .assert_status(204);
+    app.put(client_path("acme", "c2"))
+        .token(&token)
+        .json(json!({ "clientId": "api" }))
+        .await
+        .assert_status(204);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_secret_in_an_update_is_ignored(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    create!(Client {
+        id: "c1",
+        client_id: "web",
+        realm_id: acme.id.clone(),
+        secret: "original",
+    })
+    .await?;
+
+    app.put(client_path("acme", "c1"))
+        .token(&token)
+        .json(json!({ "secret": "changed" }))
+        .await
+        .assert_status(204);
+
+    let body = app.get(client_path("acme", "c1")).token(&token).await.json();
+    assert_eq!(body["secret"], "original");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_update_bodies_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", "web").await?;
+    let long = "a".repeat(256);
+
+    for body in [
+        json!([]),
+        json!({ "clientId": "" }),
+        json!({ "clientId": "   " }),
+        json!({ "clientId": long }),
+        json!({ "enabled": "yes" }),
+        json!({ "name": long }),
+        json!({ "name": "a\u{0}" }),
+        json!({ "redirectUris": [5] }),
+        json!({ "attributes": { "k": [] } }),
+        json!({ "name": "Rejected", "notBefore": 1.5 }),
+    ] {
+        let response = app
+            .put(client_path("acme", "c1"))
+            .token(&token)
+            .json(body.clone())
+            .await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string(), "no message for {body}");
+    }
+    app.put(client_path("acme", "c1"))
+        .token(&token)
+        .body("not json")
+        .await
+        .assert_status(400);
+
+    let body = app.get(client_path("acme", "c1")).token(&token).await.json();
+    assert_eq!(body["clientId"], "web");
+    assert!(body.get("name").is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn updating_a_client_of_another_realm_or_an_unknown_client_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&other, "c1", "web").await?;
+
+    app.put(client_path("acme", "c1"))
+        .token(&token)
+        .json(json!({ "name": "Hacked" }))
+        .await
+        .assert_status(404);
+    app.put(client_path("acme", "nope"))
+        .token(&token)
+        .json(json!({}))
+        .await
+        .assert_status(404);
+    app.put(client_path("nope", "c1"))
+        .token(&token)
+        .json(json!({}))
+        .await
+        .assert_status(404);
+
+    let body = app.get(client_path("other", "c1")).token(&token).await.json();
+    assert!(body.get("name").is_none());
+
+    Ok(())
+}
