@@ -3,6 +3,7 @@ use app::actions::auth::password::check_password;
 use app::actions::auth::roles::realm_role_names;
 use app::actions::auth::seed::seed_admin;
 use app::models::{Client, Component, Credential, KeycloakRole, Realm, UserEntity, UserRoleMapping};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -69,6 +70,35 @@ async fn seeding_gives_an_admin_without_a_password_one(_app: Application) -> lar
     seed_admin("fresh password").await?;
 
     assert!(check_password(&first.user_id, "fresh password").await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn seeding_ignores_a_client_role_named_admin(_app: Application) -> laravel::Result<()> {
+    let realm = create!(Realm {
+        id: "realm-master",
+        name: "master",
+        enabled: true
+    })
+    .await?;
+    create!(KeycloakRole {
+        id: "client-admin",
+        name: "admin",
+        client_role: true,
+        realm_id: realm.id.clone()
+    })
+    .await?;
+
+    let seeded = seed_admin("password").await?;
+
+    assert_eq!(realm_role_names(&seeded.user_id).await?, vec!["admin"]);
+    let realm_roles = KeycloakRole::query()
+        .filter(KeycloakRole::realm_id.eq(realm.id.as_str()))
+        .filter(KeycloakRole::client_role.eq(false))
+        .count()
+        .await?;
+    assert_eq!(realm_roles, 1);
 
     Ok(())
 }

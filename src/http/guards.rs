@@ -3,12 +3,12 @@ use laravel::container::singleton;
 use laravel::hash::PasswordHash;
 use laravel::prelude::*;
 
+use crate::actions::auth::MASTER_REALM;
 use crate::actions::auth::keys::active_signing_key;
 use crate::actions::auth::roles::realm_role_names;
 use crate::actions::auth::token::{issuer, verify};
 use crate::models::{Realm, UserEntity};
 
-const ADMIN_REALM: &str = "master";
 const ADMIN_ROLE: &str = "admin";
 
 #[derive(Clone)]
@@ -45,7 +45,7 @@ impl RequestGuard for AdminTokens {
             return Err(unauthorized());
         };
 
-        let Some(realm) = Realm::first_where(Realm::name.eq(ADMIN_REALM))
+        let Some(realm) = Realm::first_where(Realm::name.eq(MASTER_REALM))
             .await?
             .filter(|realm| realm.enabled)
         else {
@@ -56,7 +56,7 @@ impl RequestGuard for AdminTokens {
             return Err(unauthorized());
         };
 
-        let Some(claims) = verify(&key, &issuer(ADMIN_REALM), token) else {
+        let Some(claims) = verify(&key, &issuer(MASTER_REALM), token) else {
             return Err(unauthorized());
         };
 

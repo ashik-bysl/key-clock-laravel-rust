@@ -2,7 +2,7 @@ use app::actions::auth::keys::{SigningKey, active_signing_key, create_signing_ke
 use app::actions::auth::password::set_password;
 use app::actions::auth::seed::seed_admin;
 use app::actions::auth::token::{AccessClaims, RealmAccess, issue, issuer};
-use app::models::{Credential, Realm, UserEntity, UserRoleMapping};
+use app::models::{Credential, KeycloakRole, Realm, UserEntity, UserRoleMapping};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
@@ -200,6 +200,41 @@ async fn a_token_from_a_disabled_master_realm_is_rejected(app: Application) -> l
         .await
         .assert_status(401)
         .assert_header("WWW-Authenticate", "Bearer");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_role_from_another_realm_does_not_make_an_admin(app: Application) -> laravel::Result<()> {
+    let seeded = seed_admin("password").await?;
+    let other = create!(Realm {
+        id: "realm-other",
+        name: "other",
+        enabled: true
+    })
+    .await?;
+    let foreign_admin = create!(KeycloakRole {
+        id: "foreign-admin",
+        name: "admin",
+        realm_id: other.id.clone()
+    })
+    .await?;
+    let user = create!(UserEntity {
+        id: "plain-user",
+        username: "plain",
+        realm_id: seeded.realm_id.clone(),
+        enabled: true
+    })
+    .await?;
+    set_password(&user.id, "password").await?;
+    create!(UserRoleMapping {
+        role_id: foreign_admin.id.clone(),
+        user_id: user.id.clone()
+    })
+    .await?;
+    let token = token_for(&app, "plain", "password").await;
+
+    app.get("/admin/whoami").token(&token).await.assert_status(403);
 
     Ok(())
 }
