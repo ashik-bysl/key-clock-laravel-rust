@@ -22,6 +22,14 @@ The system SHALL return the group hierarchy (name and id), filtered by `search`,
 - **WHEN** no group matches
 - **THEN** the response is 200 with an empty list
 
+#### Scenario: Unparsable filter
+- **WHEN** a `q` pair is not `key:value`, or a filter holds a NUL
+- **THEN** the response is 400
+
+#### Scenario: Filters search every depth
+- **WHEN** `search`, `exact` or `q` is given
+- **THEN** the response is a flat list of matching groups of any depth, each with its `path`
+
 ### Requirement: Create a top-level group
 `POST /admin/realms/{realm}/groups`
 
@@ -43,6 +51,10 @@ The system SHALL create a top-level group from the representation.
 - **WHEN** a sibling group already has the name
 - **THEN** the response is 409 and nothing changes
 
+#### Scenario: Unknown group
+- **WHEN** the body names an `id` that is not a group of the realm
+- **THEN** the response is 404
+
 ### Requirement: Count groups
 `GET /admin/realms/{realm}/groups/count`
 
@@ -60,6 +72,10 @@ The system SHALL return the group.
 #### Scenario: Success
 - **WHEN** a caller gets an existing group
 - **THEN** the response is 200 with the group
+
+#### Scenario: Group of another realm
+- **WHEN** the group belongs to a different realm
+- **THEN** the response is 404 with `Group not found.`
 
 ### Requirement: Update a group
 `PUT /admin/realms/{realm}/groups/{group-id}`
