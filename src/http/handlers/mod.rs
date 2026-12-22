@@ -1,4 +1,5 @@
 pub mod clients;
+pub mod group_children;
 pub mod groups;
 pub mod realm_logout;
 pub mod realm_sessions;

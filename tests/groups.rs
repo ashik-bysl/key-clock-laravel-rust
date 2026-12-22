@@ -377,3 +377,390 @@ async fn count_matches_the_list(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+fn groups_path(realm: &str) -> String {
+    format!("/admin/realms/{realm}/groups")
+}
+
+fn children_path(realm: &str, id: &str) -> String {
+    format!("/admin/realms/{realm}/groups/{id}/children")
+}
+
+fn location_id(response: &laravel::testing::TestResponse) -> String {
+    response
+        .header("Location")
+        .expect("a Location header")
+        .rsplit('/')
+        .next()
+        .expect("an id")
+        .to_string()
+}
+
+#[laravel::test]
+async fn creating_a_group_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.post("/admin/realms/master/groups")
+        .json(json!({ "name": "x" }))
+        .await
+        .assert_status(401);
+    app.post("/admin/realms/master/groups/x/children")
+        .json(json!({ "name": "x" }))
+        .await
+        .assert_status(401);
+    app.get("/admin/realms/master/groups/x/children")
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_creates_a_group(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    let response = app
+        .post(groups_path("acme"))
+        .token(&token)
+        .json(json!({
+            "name": " staff ", "attributes": { "region": ["eu", "us"], "n": 5 },
+            "subGroups": [{ "name": "ignored" }], "path": "/ignored", "realmRoles": ["ignored"]
+        }))
+        .await;
+    response.assert_status(201);
+    assert!(response.text().is_empty());
+
+    let location = response.header("Location").expect("a Location header").to_string();
+    let prefix = format!("{}/admin/realms/acme/groups/", laravel::config().app.url);
+    assert!(location.starts_with(&prefix), "{location}");
+
+    let body = app
+        .get(group_path("acme", location.trim_start_matches(&prefix)))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(body["name"], "staff");
+    assert_eq!(body["path"], "/staff");
+    assert_eq!(body["subGroupCount"], 0);
+    assert_eq!(body["attributes"]["n"], json!(["5"]));
+    assert_eq!(body["attributes"]["region"], json!(["eu", "us"]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn names_are_unique_among_siblings(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    group_row(&acme, "g1", "ops", TOP).await?;
+    group_row(&acme, "g2", "dev", TOP).await?;
+    group_row(&acme, "g3", "inner", "g1").await?;
+    group_row(&other, "g4", "ops", TOP).await?;
+
+    let response = app
+        .post(groups_path("acme"))
+        .token(&token)
+        .json(json!({ "name": "ops" }))
+        .await;
+    response.assert_status(409);
+    assert!(response.json()["errorMessage"].is_string());
+    app.post(groups_path("acme"))
+        .token(&token)
+        .json(json!({ "name": "Ops" }))
+        .await
+        .assert_status(201);
+    app.post(children_path("acme", "g1"))
+        .token(&token)
+        .json(json!({ "name": "inner" }))
+        .await
+        .assert_status(409);
+    app.post(children_path("acme", "g2"))
+        .token(&token)
+        .json(json!({ "name": "inner" }))
+        .await
+        .assert_status(201);
+    app.post(groups_path("other"))
+        .token(&token)
+        .json(json!({ "name": "new" }))
+        .await
+        .assert_status(201);
+    assert_eq!(
+        db::table("keycloak_group")
+            .filter(db::col("name").eq("inner"))
+            .count()
+            .await?,
+        2
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_bodies_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    group_row(&acme, "g1", "parent", TOP).await?;
+    let long = "a".repeat(256);
+
+    for body in [
+        json!([]),
+        json!({}),
+        json!({ "name": "" }),
+        json!({ "name": "   " }),
+        json!({ "name": 5 }),
+        json!({ "name": long }),
+        json!({ "name": "a\u{0}b" }),
+        json!({ "name": "a\nb" }),
+        json!({ "name": "a", "attributes": [] }),
+        json!({ "name": "a", "attributes": { "k": { "x": 1 } } }),
+        json!({ "name": "a", "attributes": { "k": [long] } }),
+        json!({ "name": "a", "id": 5 }),
+    ] {
+        for path in [groups_path("acme"), children_path("acme", "g1")] {
+            let response = app.post(&path).token(&token).json(body.clone()).await;
+            response.assert_status(400);
+            assert!(response.json()["errorMessage"].is_string(), "no message for {body}");
+        }
+    }
+    app.post(groups_path("acme"))
+        .token(&token)
+        .body("not json")
+        .await
+        .assert_status(400);
+    assert_eq!(db::table("keycloak_group").count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_adds_and_lists_children(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    group_row(&acme, "g1", "staff", TOP).await?;
+
+    for name in ["zed", "amy", "kim"] {
+        let response = app
+            .post(children_path("acme", "g1"))
+            .token(&token)
+            .json(json!({ "name": name }))
+            .await;
+        response.assert_status(201);
+        let child = app
+            .get(group_path("acme", &location_id(&response)))
+            .token(&token)
+            .await
+            .json();
+        assert_eq!(child["parentId"], "g1");
+        assert_eq!(child["path"], format!("/staff/{name}"));
+    }
+    let grandchild = app
+        .post(children_path("acme", "g1"))
+        .token(&token)
+        .json(json!({ "name": "amy2" }))
+        .await;
+    grandchild.assert_status(201);
+    app.post(children_path("acme", &location_id(&grandchild)))
+        .token(&token)
+        .json(json!({ "name": "deep" }))
+        .await
+        .assert_status(201);
+
+    let list = |query: &str| format!("/admin/realms/acme/groups/g1/children{query}");
+    assert_eq!(names(&app, &token, &list("")).await, ["amy", "amy2", "kim", "zed"]);
+    assert_eq!(names(&app, &token, &list("?first=1&max=2")).await, ["amy2", "kim"]);
+    assert_eq!(names(&app, &token, &list("?search=AMY")).await, ["amy", "amy2"]);
+    assert_eq!(names(&app, &token, &list("?search=amy&exact=true")).await, ["amy"]);
+    assert_eq!(names(&app, &token, &list("?search=a_y")).await, Vec::<String>::new());
+    assert_eq!(names(&app, &token, &list("?max=-1")).await.len(), 4);
+    app.get(list("?search=a%00b")).token(&token).await.assert_status(400);
+
+    let brief = app.get(list("")).token(&token).await.json();
+    assert!(brief[0].get("attributes").is_none());
+    assert_eq!(brief[1]["subGroupCount"], 1);
+    let uncounted = app
+        .get(list("?subGroupsCount=false&briefRepresentation=false"))
+        .token(&token)
+        .await
+        .json();
+    assert!(uncounted[0].get("subGroupCount").is_none());
+    assert!(uncounted[0].get("attributes").is_some());
+
+    assert!(
+        names(&app, &token, "/admin/realms/acme/groups/g1/children?search=deep")
+            .await
+            .is_empty()
+    );
+    app.get("/admin/realms/acme/groups/nope/children")
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.get("/admin/realms/nope/groups/g1/children")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_existing_group_is_moved_by_id(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    group_row(&acme, "g1", "a", TOP).await?;
+    group_row(&acme, "g2", "b", TOP).await?;
+    group_row(&acme, "g3", "c", "g1").await?;
+    group_row(&acme, "g4", "d", "g3").await?;
+
+    let response = app
+        .post(children_path("acme", "g2"))
+        .token(&token)
+        .json(json!({ "id": "g3" }))
+        .await;
+    response.assert_status(204);
+    assert!(response.text().is_empty());
+    assert_eq!(
+        app.get(group_path("acme", "g3")).token(&token).await.json()["path"],
+        "/b/c"
+    );
+    assert_eq!(
+        app.get(group_path("acme", "g4")).token(&token).await.json()["path"],
+        "/b/c/d"
+    );
+    assert_eq!(
+        app.get(group_path("acme", "g1")).token(&token).await.json()["subGroupCount"],
+        0
+    );
+
+    app.post(groups_path("acme"))
+        .token(&token)
+        .json(json!({ "id": "g4" }))
+        .await
+        .assert_status(204);
+    let moved = app.get(group_path("acme", "g4")).token(&token).await.json();
+    assert_eq!(moved["path"], "/d");
+    assert!(moved.get("parentId").is_none());
+
+    app.post(children_path("acme", "g2"))
+        .token(&token)
+        .json(json!({ "id": "g3" }))
+        .await
+        .assert_status(204);
+    app.post(children_path("acme", "g2"))
+        .token(&token)
+        .json(json!({ "id": "nope" }))
+        .await
+        .assert_status(404);
+    app.post(groups_path("acme"))
+        .token(&token)
+        .json(json!({ "id": "a%00b" }))
+        .await
+        .assert_status(404);
+
+    group_row(&acme, "g5", "d", "g2").await?;
+    app.post(groups_path("acme"))
+        .token(&token)
+        .json(json!({ "id": "g5" }))
+        .await
+        .assert_status(409);
+    app.post(children_path("acme", "g1"))
+        .token(&token)
+        .json(json!({ "id": "g5", "name": "ignored" }))
+        .await
+        .assert_status(204);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_group_cannot_move_into_its_own_subtree(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    group_row(&acme, "g0", "root", TOP).await?;
+    let mut parent = "g0".to_string();
+    for depth in 1..=60 {
+        let id = format!("g{depth}");
+        group_row(&acme, &id, &format!("level{depth}"), &parent).await?;
+        parent = id;
+    }
+
+    for target in ["g0", "g1", "g30", "g60"] {
+        let response = app
+            .post(children_path("acme", target))
+            .token(&token)
+            .json(json!({ "id": "g0" }))
+            .await;
+        response.assert_status(400);
+        assert!(response.json()["errorMessage"].is_string());
+    }
+    app.post(children_path("acme", "g60"))
+        .token(&token)
+        .json(json!({ "id": "g30" }))
+        .await
+        .assert_status(400);
+
+    assert_eq!(
+        app.get(group_path("acme", "g0")).token(&token).await.json()["path"],
+        "/root"
+    );
+    assert_eq!(
+        app.get(group_path("acme", "g30")).token(&token).await.json()["parentId"],
+        "g29"
+    );
+    app.post(children_path("acme", "g0"))
+        .token(&token)
+        .json(json!({ "id": "g60" }))
+        .await
+        .assert_status(204);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_group_of_another_realm_is_not_reachable_through_children_or_moves(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    group_row(&acme, "g1", "mine", TOP).await?;
+    group_row(&other, "g2", "theirs", TOP).await?;
+    group_row(&other, "g3", "kid", "g2").await?;
+
+    app.get(children_path("acme", "g2"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.post(children_path("acme", "g2"))
+        .token(&token)
+        .json(json!({ "name": "x" }))
+        .await
+        .assert_status(404);
+    app.post(children_path("acme", "g1"))
+        .token(&token)
+        .json(json!({ "id": "g3" }))
+        .await
+        .assert_status(404);
+    app.post(groups_path("acme"))
+        .token(&token)
+        .json(json!({ "id": "g3" }))
+        .await
+        .assert_status(404);
+
+    let kid = app.get(group_path("other", "g3")).token(&token).await.json();
+    assert_eq!(kid["parentId"], "g2");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_a_group_in_an_unknown_realm_is_a_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+
+    app.post(groups_path("nope"))
+        .token(&token)
+        .json(json!({ "name": "x" }))
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
