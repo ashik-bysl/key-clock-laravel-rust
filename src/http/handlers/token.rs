@@ -21,18 +21,33 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
     let input: TokenRequest = request.parse()?;
 
     let Some(grant_type) = input.grant_type.as_deref() else {
-        return Ok(oauth_error(400, "invalid_request", "Missing form parameter: grant_type"));
+        return Ok(oauth_error(
+            400,
+            "invalid_request",
+            "Missing form parameter: grant_type",
+        ));
     };
 
     if grant_type != "password" {
         return Ok(oauth_error(400, "unsupported_grant_type", "Unsupported grant_type"));
     }
 
-    let (Some(client_name), Some(username), Some(password)) = (input.client_id.as_deref(), input.username.as_deref(), input.password.as_deref()) else {
-        return Ok(oauth_error(400, "invalid_request", "Missing form parameter: client_id, username, and password are required"));
+    let (Some(client_name), Some(username), Some(password)) = (
+        input.client_id.as_deref(),
+        input.username.as_deref(),
+        input.password.as_deref(),
+    ) else {
+        return Ok(oauth_error(
+            400,
+            "invalid_request",
+            "Missing form parameter: client_id, username, and password are required",
+        ));
     };
 
-    let Some(realm) = Realm::first_where(Realm::name.eq(realm_name.as_str())).await?.filter(|realm| realm.enabled) else {
+    let Some(realm) = Realm::first_where(Realm::name.eq(realm_name.as_str()))
+        .await?
+        .filter(|realm| realm.enabled)
+    else {
         return Ok(invalid_grant());
     };
 
@@ -48,7 +63,11 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
     };
 
     if !client.public_client || client.secret.is_some() || !client.direct_access_grants_enabled {
-        return Ok(oauth_error(401, "invalid_client", "Invalid client or Invalid client credentials"));
+        return Ok(oauth_error(
+            401,
+            "invalid_client",
+            "Invalid client or Invalid client credentials",
+        ));
     }
 
     let user = UserEntity::query()
@@ -67,9 +86,15 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
         return Ok(invalid_grant());
     }
 
-    let key = active_signing_key(&realm.id).await?.ok_or_else(|| laravel::Error::msg("the realm has no active signing key"))?;
+    let key = active_signing_key(&realm.id)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("the realm has no active signing key"))?;
 
-    let lifespan = realm.access_token_lifespan.map(i64::from).filter(|seconds| *seconds > 0).unwrap_or(DEFAULT_LIFESPAN);
+    let lifespan = realm
+        .access_token_lifespan
+        .map(i64::from)
+        .filter(|seconds| *seconds > 0)
+        .unwrap_or(DEFAULT_LIFESPAN);
     let now = jsonwebtoken::get_current_timestamp() as i64;
 
     let claims = AccessClaims {
@@ -80,7 +105,9 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
         iat: now,
         jti: uuid::Uuid::new_v4().to_string(),
         preferred_username: username.to_string(),
-        realm_access: RealmAccess { roles: realm_role_names(&user.id).await? },
+        realm_access: RealmAccess {
+            roles: realm_role_names(&user.id).await?,
+        },
     };
 
     let body = json!({ "access_token": issue(&key, &claims)?, "token_type": "Bearer", "expires_in": lifespan });
@@ -93,5 +120,7 @@ fn invalid_grant() -> Response {
 }
 
 fn oauth_error(status: u16, error: &str, description: &str) -> Response {
-    Json(json!({ "error": error, "error_description": description })).with_status(status).into_response()
+    Json(json!({ "error": error, "error_description": description }))
+        .with_status(status)
+        .into_response()
 }

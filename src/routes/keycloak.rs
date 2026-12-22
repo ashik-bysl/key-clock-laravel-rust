@@ -7,7 +7,10 @@ use crate::http::handlers::{token, whoami};
 pub fn routes(route: &mut Router) {
     route.post("/realms/{realm}/protocol/openid-connect/token", token::store);
 
-    route.prefix("/admin").middleware(Authenticate::via::<AdminTokens>()).group(|route| {
-        route.get("/whoami", whoami::show);
-    });
+    route
+        .prefix("/admin")
+        .middleware(Authenticate::via::<AdminTokens>())
+        .group(|route| {
+            route.get("/whoami", whoami::show);
+        });
 }

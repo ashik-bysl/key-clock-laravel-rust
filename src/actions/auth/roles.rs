@@ -1,7 +1,10 @@
 use crate::models::{KeycloakRole, UserRoleMapping};
 
 pub async fn realm_role_names(user_id: &str) -> laravel::Result<Vec<String>> {
-    let mappings = UserRoleMapping::query().filter(UserRoleMapping::user_id.eq(user_id)).get().await?;
+    let mappings = UserRoleMapping::query()
+        .filter(UserRoleMapping::user_id.eq(user_id))
+        .get()
+        .await?;
 
     let mut names = Vec::new();
 

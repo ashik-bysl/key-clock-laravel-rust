@@ -9,17 +9,23 @@ use laravel::testing::prelude::*;
 async fn seeding_creates_the_master_realm_admin_user_and_client(_app: Application) -> laravel::Result<()> {
     let seeded = seed_admin("password").await?;
 
-    let realm = Realm::first_where(Realm::name.eq("master")).await?.expect("master realm");
+    let realm = Realm::first_where(Realm::name.eq("master"))
+        .await?
+        .expect("master realm");
     assert_eq!(realm.id, seeded.realm_id);
     assert!(realm.enabled);
 
-    let user = UserEntity::first_where(UserEntity::username.eq("admin")).await?.expect("admin user");
+    let user = UserEntity::first_where(UserEntity::username.eq("admin"))
+        .await?
+        .expect("admin user");
     assert_eq!(user.id, seeded.user_id);
     assert!(user.enabled);
     assert_eq!(user.realm_id.as_deref(), Some(realm.id.as_str()));
     assert!(check_password(&user.id, "password").await?);
 
-    let client = Client::first_where(Client::client_id.eq("admin-cli")).await?.expect("admin-cli client");
+    let client = Client::first_where(Client::client_id.eq("admin-cli"))
+        .await?
+        .expect("admin-cli client");
     assert_eq!(client.id, seeded.client_id);
     assert!(client.enabled && client.public_client && client.direct_access_grants_enabled);
     assert!(client.secret.is_none());

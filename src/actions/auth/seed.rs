@@ -34,7 +34,12 @@ pub async fn seed_admin(password: &str) -> laravel::Result<SeededAdmin> {
         create_signing_key(&realm_id).await?;
     }
 
-    let client_id = match Client::query().filter(Client::realm_id.eq(realm_id.as_str())).filter(Client::client_id.eq(CLIENT)).first().await? {
+    let client_id = match Client::query()
+        .filter(Client::realm_id.eq(realm_id.as_str()))
+        .filter(Client::client_id.eq(CLIENT))
+        .first()
+        .await?
+    {
         Some(client) => client.id,
         None => {
             create!(Client {
@@ -51,7 +56,12 @@ pub async fn seed_admin(password: &str) -> laravel::Result<SeededAdmin> {
         }
     };
 
-    let role_id = match KeycloakRole::query().filter(KeycloakRole::realm_id.eq(realm_id.as_str())).filter(KeycloakRole::name.eq(ROLE)).first().await? {
+    let role_id = match KeycloakRole::query()
+        .filter(KeycloakRole::realm_id.eq(realm_id.as_str()))
+        .filter(KeycloakRole::name.eq(ROLE))
+        .first()
+        .await?
+    {
         Some(role) => role.id,
         None => {
             create!(KeycloakRole {
@@ -65,7 +75,12 @@ pub async fn seed_admin(password: &str) -> laravel::Result<SeededAdmin> {
         }
     };
 
-    let user_id = match UserEntity::query().filter(UserEntity::realm_id.eq(realm_id.as_str())).filter(UserEntity::username.eq(USERNAME)).first().await? {
+    let user_id = match UserEntity::query()
+        .filter(UserEntity::realm_id.eq(realm_id.as_str()))
+        .filter(UserEntity::username.eq(USERNAME))
+        .first()
+        .await?
+    {
         Some(user) => user.id,
         None => {
             let user = create!(UserEntity {
@@ -81,11 +96,23 @@ pub async fn seed_admin(password: &str) -> laravel::Result<SeededAdmin> {
         }
     };
 
-    let mapped = UserRoleMapping::query().filter(UserRoleMapping::user_id.eq(user_id.as_str())).filter(UserRoleMapping::role_id.eq(role_id.as_str())).first().await?;
+    let mapped = UserRoleMapping::query()
+        .filter(UserRoleMapping::user_id.eq(user_id.as_str()))
+        .filter(UserRoleMapping::role_id.eq(role_id.as_str()))
+        .first()
+        .await?;
 
     if mapped.is_none() {
-        create!(UserRoleMapping { role_id: role_id.clone(), user_id: user_id.clone() }).await?;
+        create!(UserRoleMapping {
+            role_id: role_id.clone(),
+            user_id: user_id.clone()
+        })
+        .await?;
     }
 
-    Ok(SeededAdmin { realm_id, user_id, client_id })
+    Ok(SeededAdmin {
+        realm_id,
+        user_id,
+        client_id,
+    })
 }

@@ -41,5 +41,7 @@ pub fn verify(key: &SigningKey, issuer: &str, token: &str) -> Option<AccessClaim
 
     let decoding_key = DecodingKey::from_rsa_pem(key.public_pem.as_bytes()).ok()?;
 
-    jsonwebtoken::decode::<AccessClaims>(token, &decoding_key, &validation).ok().map(|data| data.claims)
+    jsonwebtoken::decode::<AccessClaims>(token, &decoding_key, &validation)
+        .ok()
+        .map(|data| data.claims)
 }

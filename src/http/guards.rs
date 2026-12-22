@@ -63,7 +63,11 @@ impl RequestGuard for AdminTokens {
             return Err(laravel::abort(403));
         }
 
-        Ok(Some(AdminPrincipal { user_id: claims.sub, username: claims.preferred_username, roles }))
+        Ok(Some(AdminPrincipal {
+            user_id: claims.sub,
+            username: claims.preferred_username,
+            roles,
+        }))
     }
 }
 

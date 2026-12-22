@@ -6,7 +6,11 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 
 async fn user(name: &str) -> laravel::Result<UserEntity> {
-    create!(UserEntity { id: format!("user-{name}"), username: name }).await
+    create!(UserEntity {
+        id: format!("user-{name}"),
+        username: name
+    })
+    .await
 }
 
 #[test]

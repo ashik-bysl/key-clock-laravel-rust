@@ -11,7 +11,11 @@ use laravel::testing::prelude::*;
 const ISSUER: &str = "http://localhost:8000/realms/master";
 
 async fn realm(name: &str) -> laravel::Result<Realm> {
-    create!(Realm { id: format!("realm-{name}"), name: name }).await
+    create!(Realm {
+        id: format!("realm-{name}"),
+        name: name
+    })
+    .await
 }
 
 fn claims(issuer: &str, exp: i64) -> AccessClaims {
@@ -23,7 +27,9 @@ fn claims(issuer: &str, exp: i64) -> AccessClaims {
         iat: 1_700_000_000,
         jti: "jti-1".to_string(),
         preferred_username: "admin".to_string(),
-        realm_access: RealmAccess { roles: vec!["admin".to_string()] },
+        realm_access: RealmAccess {
+            roles: vec!["admin".to_string()],
+        },
     }
 }
 
@@ -126,10 +132,28 @@ async fn algorithm_confusion_is_rejected(_app: Application) -> laravel::Result<(
 #[laravel::test]
 async fn realm_role_names_lists_mapped_realm_roles(_app: Application) -> laravel::Result<()> {
     let realm = realm("master").await?;
-    let user = create!(UserEntity { id: "user-1", username: "admin" }).await?;
-    let admin = create!(KeycloakRole { id: "role-admin", name: "admin", realm_id: realm.id.clone() }).await?;
-    let other = create!(KeycloakRole { id: "role-other", name: "other", realm_id: realm.id.clone() }).await?;
-    create!(UserRoleMapping { role_id: admin.id.clone(), user_id: user.id.clone() }).await?;
+    let user = create!(UserEntity {
+        id: "user-1",
+        username: "admin"
+    })
+    .await?;
+    let admin = create!(KeycloakRole {
+        id: "role-admin",
+        name: "admin",
+        realm_id: realm.id.clone()
+    })
+    .await?;
+    let other = create!(KeycloakRole {
+        id: "role-other",
+        name: "other",
+        realm_id: realm.id.clone()
+    })
+    .await?;
+    create!(UserRoleMapping {
+        role_id: admin.id.clone(),
+        user_id: user.id.clone()
+    })
+    .await?;
     let _ = other;
 
     assert_eq!(realm_role_names(&user.id).await?, vec!["admin"]);
