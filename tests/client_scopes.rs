@@ -171,6 +171,25 @@ async fn a_scope_of_another_realm_is_not_reachable(app: Application) -> laravel:
     response.assert_status(404);
     assert_eq!(response.json()["errorMessage"], "Realm not found.");
 
+    let long = "x".repeat(4000);
+
+    for id in ["s9", "missing", "%00", long.as_str()] {
+        for family in ["client-scopes", "client-templates"] {
+            let path = format!("/admin/realms/acme/{family}/{id}");
+            app.put(path.clone())
+                .token(&token)
+                .json(json!({"name": "changed"}))
+                .await
+                .assert_status(404);
+            app.delete(path).token(&token).await.assert_status(404);
+        }
+    }
+
+    let outsider = ClientScope::first_where(ClientScope::id.eq("s9"))
+        .await?
+        .expect("still there");
+    assert_eq!(outsider.name.as_deref(), Some("outsider"));
+
     Ok(())
 }
 
@@ -682,6 +701,41 @@ async fn deleting_a_scope_removes_its_rows(app: Application) -> laravel::Result<
         rows_of("protocol_mapper_config", "protocol_mapper_id", "s2-m").await?,
         1
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_location_of_a_created_scope_is_percent_encoded(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    for (id, encoded) in [
+        ("é-ü", "%C3%A9-%C3%BC"),
+        ("a/b", "a%2Fb"),
+        ("a b", "a%20b"),
+        ("a%2Fb", "a%252Fb"),
+    ] {
+        let response = app
+            .post("/admin/realms/acme/client-scopes")
+            .token(&token)
+            .json(json!({"name": format!("scope {id}"), "id": id}))
+            .await;
+        response.assert_status(201);
+        let location = response.header("Location").expect("a location");
+        assert!(
+            location.ends_with(&format!("/admin/realms/acme/client-scopes/{encoded}")),
+            "{location}"
+        );
+
+        let path = location
+            .split_once("/admin/realms")
+            .map(|(_, rest)| format!("/admin/realms{rest}"))
+            .expect("a path");
+        let shown = app.get(path).token(&token).await;
+        shown.assert_status(200);
+        assert_eq!(shown.json()["id"], id);
+    }
 
     Ok(())
 }

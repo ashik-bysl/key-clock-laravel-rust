@@ -60,9 +60,10 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
         ScopeOutcome::Saved(id) => Ok(String::new().with_status(201).into_response().with_header(
             "Location",
             format!(
-                "{}/admin/realms/{}/client-scopes/{id}",
+                "{}/admin/realms/{}/client-scopes/{}",
                 laravel::config().app.url,
-                escape_segment(&realm_name)
+                escape_segment(&realm_name),
+                escape_segment(&id)
             ),
         )),
         ScopeOutcome::NameUsed => Ok(admin_error(409, "Client scope already exists.")),
