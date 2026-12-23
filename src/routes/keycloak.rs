@@ -146,6 +146,14 @@ pub fn routes(route: &mut Router) {
                 "/realms/{realm}/users/{user-id}/role-mappings/realm",
                 user_realm_role_mappings::index,
             );
+            route.get(
+                "/realms/{realm}/users/{user-id}/role-mappings/realm/available",
+                user_realm_role_mappings::available,
+            );
+            route.get(
+                "/realms/{realm}/users/{user-id}/role-mappings/realm/composite",
+                user_realm_role_mappings::composite,
+            );
             route.post(
                 "/realms/{realm}/users/{user-id}/role-mappings/realm",
                 user_realm_role_mappings::store,

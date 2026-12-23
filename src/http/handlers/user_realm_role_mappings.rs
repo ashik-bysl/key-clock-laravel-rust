@@ -3,12 +3,25 @@ use laravel::prelude::*;
 
 use crate::actions::realms::lifecycle::realm_by_name;
 use crate::actions::role_mappings::direct::{self, MappingOutcome};
+use crate::actions::role_mappings::effective;
 use crate::actions::role_mappings::owner::{Level, Owner};
 use crate::actions::roles::representation::roles_json;
 use crate::actions::users::lookup::user_in_realm;
 use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
 use crate::models::{Realm, UserEntity};
+
+#[laravel::query]
+pub struct BriefQuery {
+    #[serde(rename = "briefRepresentation")]
+    pub brief_representation: Option<bool>,
+}
+
+impl BriefQuery {
+    pub fn full(&self) -> bool {
+        self.brief_representation == Some(false)
+    }
+}
 
 pub async fn index(Params((realm_name, user_id)): Params<(String, String)>) -> laravel::Result<Response> {
     let (realm, user) = match target(&realm_name, &user_id).await? {
@@ -19,6 +32,34 @@ pub async fn index(Params((realm_name, user_id)): Params<(String, String)>) -> l
     let roles = direct::roles(&realm.id, &Owner::User(user.id), &Level::Realm).await?;
 
     Ok(Json(roles_json(&roles, false).await?).into_response())
+}
+
+pub async fn available(
+    Params((realm_name, user_id)): Params<(String, String)>,
+    Query(params): Query<BriefQuery>,
+) -> laravel::Result<Response> {
+    let (realm, user) = match target(&realm_name, &user_id).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+
+    let roles = effective::assignable(&realm.id, &Owner::User(user.id), &Level::Realm).await?;
+
+    Ok(Json(roles_json(&roles, params.full()).await?).into_response())
+}
+
+pub async fn composite(
+    Params((realm_name, user_id)): Params<(String, String)>,
+    Query(params): Query<BriefQuery>,
+) -> laravel::Result<Response> {
+    let (realm, user) = match target(&realm_name, &user_id).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+
+    let roles = effective::roles(&realm.id, &Owner::User(user.id), &Level::Realm).await?;
+
+    Ok(Json(roles_json(&roles, params.full()).await?).into_response())
 }
 
 pub async fn store(
