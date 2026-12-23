@@ -4,10 +4,11 @@ use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
-    client_role_composites, client_role_holders, client_roles, clients, group_children, group_client_role_mappings,
-    group_realm_role_mappings, group_role_mappings, groups, realm_logout, realm_role_composites, realm_role_holders,
-    realm_roles, realm_sessions, realms, role_composites_by_id, roles_by_id, token, user_client_role_mappings,
-    user_password, user_realm_role_mappings, user_role_mappings, user_unmanaged_attributes, users, whoami,
+    client_role_composites, client_role_holders, client_roles, client_scopes, clients, group_children,
+    group_client_role_mappings, group_realm_role_mappings, group_role_mappings, groups, realm_logout,
+    realm_role_composites, realm_role_holders, realm_roles, realm_sessions, realms, role_composites_by_id, roles_by_id,
+    token, user_client_role_mappings, user_password, user_realm_role_mappings, user_role_mappings,
+    user_unmanaged_attributes, users, whoami,
 };
 
 pub fn routes(route: &mut Router) {
@@ -178,6 +179,13 @@ pub fn routes(route: &mut Router) {
             route.get(
                 "/realms/{realm}/groups/{group-id}/role-mappings/clients/{client-id}/composite",
                 group_client_role_mappings::composite,
+            );
+            route.get("/realms/{realm}/client-scopes", client_scopes::index);
+            route.get("/realms/{realm}/client-scopes/{client-scope-id}", client_scopes::show);
+            route.get("/realms/{realm}/client-templates", client_scopes::index);
+            route.get(
+                "/realms/{realm}/client-templates/{client-scope-id}",
+                client_scopes::show,
             );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);

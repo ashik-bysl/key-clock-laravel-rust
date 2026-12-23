@@ -1,6 +1,7 @@
 pub mod client_role_composites;
 pub mod client_role_holders;
 pub mod client_roles;
+pub mod client_scopes;
 pub mod clients;
 pub mod group_children;
 pub mod group_client_role_mappings;
