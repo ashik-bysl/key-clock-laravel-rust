@@ -3,6 +3,7 @@ use app::models::{Client, KeycloakRole, Realm, UserEntity};
 use laravel::db::{self, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use serde_json::json;
 
 const TOKEN_PATH: &str = "/realms/master/protocol/openid-connect/token";
 
@@ -224,6 +225,202 @@ async fn unknown_owners_are_404(app: Application) -> laravel::Result<()> {
         response.assert_status(404);
         assert_eq!(response.json()["errorMessage"], "Realm not found.", "{path}");
     }
+
+    Ok(())
+}
+
+async fn mapped_names(app: &Application, token: &str, path: &str) -> Vec<String> {
+    let response = app.get(path).token(token).await;
+    response.assert_status(200);
+
+    names(&response.json())
+}
+
+async fn mapping_count(user: &str) -> laravel::Result<u64> {
+    db::table("user_role_mapping")
+        .filter(db::col("user_id").eq(user))
+        .count()
+        .await
+}
+
+const REALM_PATH: &str = "/admin/realms/acme/users/u1/role-mappings/realm";
+
+#[laravel::test]
+async fn an_admin_adds_realm_roles_to_a_user(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    role_row(&acme, "r2", "editor").await?;
+
+    app.post(REALM_PATH)
+        .token(&token)
+        .json(json!([{"id": "r1", "name": "viewer"}, {"id": "r2", "name": "editor"}]))
+        .await
+        .assert_status(204);
+    assert_eq!(mapped_names(&app, &token, REALM_PATH).await, ["editor", "viewer"]);
+
+    app.post(REALM_PATH)
+        .token(&token)
+        .json(json!([{"id": "r1", "name": "viewer"}, {"id": "r1", "name": "viewer", "description": "x"}]))
+        .await
+        .assert_status(204);
+    assert_eq!(mapping_count("u1").await?, 2);
+
+    app.post(REALM_PATH)
+        .token(&token)
+        .json(json!([]))
+        .await
+        .assert_status(204);
+    assert_eq!(mapping_count("u1").await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn removing_roles_follows_keycloaks_rules(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+    client_row(&acme, "c1", "shop").await?;
+    for (id, name) in [("r1", "a"), ("r2", "b"), ("r3", "c"), ("r4", "d")] {
+        role_row(&acme, id, name).await?;
+    }
+    client_role_row(&acme, "c1", "cr1", "sell").await?;
+    for role in ["r1", "r2", "r3", "cr1"] {
+        map_to_user("u1", role).await?;
+    }
+
+    app.delete(REALM_PATH)
+        .token(&token)
+        .json(json!([{"id": "r1", "name": "a"}, {"id": "r4", "name": "d"}]))
+        .await
+        .assert_status(204);
+    assert_eq!(mapped_names(&app, &token, REALM_PATH).await, ["b", "c"]);
+
+    let unknown = app
+        .delete(REALM_PATH)
+        .token(&token)
+        .json(json!([{"id": "r2", "name": "b"}, {"id": "nope", "name": "x"}]))
+        .await;
+    unknown.assert_status(404);
+    assert_eq!(unknown.json()["errorMessage"], "Role not found.");
+    assert_eq!(mapped_names(&app, &token, REALM_PATH).await, ["b", "c"]);
+
+    app.delete(REALM_PATH)
+        .token(&token)
+        .json(json!([]))
+        .await
+        .assert_status(204);
+    assert_eq!(mapped_names(&app, &token, REALM_PATH).await, ["b", "c"]);
+
+    app.delete(REALM_PATH).token(&token).await.assert_status(204);
+    assert!(mapped_names(&app, &token, REALM_PATH).await.is_empty());
+    assert_eq!(mapping_count("u1").await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn foreign_and_mismatched_roles_are_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    user_row(&acme, "u1", "jo").await?;
+    user_row(&other, "u9", "outsider").await?;
+    client_row(&acme, "c1", "shop").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    role_row(&other, "r9", "foreign").await?;
+    client_role_row(&acme, "c1", "cr1", "sell").await?;
+
+    for roles in [
+        json!([{"id": "r1", "name": "viewer"}, {"id": "r9", "name": "foreign"}]),
+        json!([{"id": "r1", "name": "viewer"}, {"id": "cr1", "name": "sell"}]),
+        json!([{"id": "r1", "name": "wrong"}]),
+        json!([{"id": "r1", "name": "viewer"}, {"id": "\u{0}", "name": "viewer"}]),
+    ] {
+        let response = app.post(REALM_PATH).token(&token).json(roles).await;
+        response.assert_status(404);
+        assert_eq!(response.json()["errorMessage"], "Role not found.");
+        assert_eq!(mapping_count("u1").await?, 0);
+    }
+
+    for path in [
+        "/admin/realms/acme/users/u9/role-mappings/realm",
+        "/admin/realms/acme/users/missing/role-mappings/realm",
+    ] {
+        let post = app
+            .post(path)
+            .token(&token)
+            .json(json!([{"id": "r1", "name": "viewer"}]))
+            .await;
+        post.assert_status(404);
+        assert_eq!(post.json()["errorMessage"], "User not found.");
+        app.delete(path).token(&token).await.assert_status(404);
+    }
+    assert_eq!(mapping_count("u9").await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_role_lists_are_400(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    let many: Vec<_> = (0..1001).map(|_| json!({"id": "r1", "name": "viewer"})).collect();
+
+    for roles in [
+        json!({"id": "r1", "name": "viewer"}),
+        json!("r1"),
+        json!(null),
+        json!([null]),
+        json!(["r1"]),
+        json!([{"name": "viewer"}]),
+        json!([{"id": "r1"}]),
+        json!([{"id": 1, "name": "viewer"}]),
+        json!([{"id": "r1", "name": ["viewer"]}]),
+        json!(many),
+    ] {
+        app.post(REALM_PATH)
+            .token(&token)
+            .json(roles.clone())
+            .await
+            .assert_status(400);
+        app.delete(REALM_PATH)
+            .token(&token)
+            .json(roles)
+            .await
+            .assert_status(400);
+    }
+
+    app.post(REALM_PATH).token(&token).await.assert_status(400);
+    app.post(REALM_PATH).token(&token).body("{").await.assert_status(400);
+    app.delete(REALM_PATH).token(&token).body("{").await.assert_status(400);
+    assert_eq!(mapping_count("u1").await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_user_still_works_with_mappings(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+    user_row(&acme, "u2", "al").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    map_to_user("u1", "r1").await?;
+    map_to_user("u2", "r1").await?;
+
+    app.delete("/admin/realms/acme/users/u1")
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    assert_eq!(mapping_count("u1").await?, 0);
+    assert_eq!(mapping_count("u2").await?, 1);
+    assert!(KeycloakRole::first_where(KeycloakRole::id.eq("r1")).await?.is_some());
 
     Ok(())
 }

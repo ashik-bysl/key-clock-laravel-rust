@@ -146,6 +146,14 @@ pub fn routes(route: &mut Router) {
                 "/realms/{realm}/users/{user-id}/role-mappings/realm",
                 user_realm_role_mappings::index,
             );
+            route.post(
+                "/realms/{realm}/users/{user-id}/role-mappings/realm",
+                user_realm_role_mappings::store,
+            );
+            route.delete(
+                "/realms/{realm}/users/{user-id}/role-mappings/realm",
+                user_realm_role_mappings::destroy,
+            );
             route.get(
                 "/realms/{realm}/users/{user-id}/unmanagedAttributes",
                 user_unmanaged_attributes::show,

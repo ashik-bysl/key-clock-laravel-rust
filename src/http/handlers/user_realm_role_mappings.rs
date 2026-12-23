@@ -1,22 +1,80 @@
+use laravel::http::NoContent;
 use laravel::prelude::*;
 
 use crate::actions::realms::lifecycle::realm_by_name;
-use crate::actions::role_mappings::direct;
+use crate::actions::role_mappings::direct::{self, MappingOutcome};
 use crate::actions::role_mappings::owner::{Level, Owner};
 use crate::actions::roles::representation::roles_json;
 use crate::actions::users::lookup::user_in_realm;
+use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
+use crate::models::{Realm, UserEntity};
 
 pub async fn index(Params((realm_name, user_id)): Params<(String, String)>) -> laravel::Result<Response> {
-    let Some(realm) = realm_by_name(&realm_name).await? else {
-        return Ok(admin_error(404, "Realm not found."));
-    };
-
-    let Some(user) = user_in_realm(&realm.id, &user_id).await? else {
-        return Ok(admin_error(404, "User not found."));
+    let (realm, user) = match target(&realm_name, &user_id).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
     };
 
     let roles = direct::roles(&realm.id, &Owner::User(user.id), &Level::Realm).await?;
 
     Ok(Json(roles_json(&roles, false).await?).into_response())
+}
+
+pub async fn store(
+    Params((realm_name, user_id)): Params<(String, String)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let (realm, user) = match target(&realm_name, &user_id).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+    let Some(body) = raw_json(&request) else {
+        return Ok(admin_error(400, "The body must be a JSON array of roles."));
+    };
+
+    let outcome = direct::add(&realm, &Owner::User(user.id), &Level::Realm, &body).await?;
+
+    Ok(outcome_response(outcome))
+}
+
+pub async fn destroy(
+    Params((realm_name, user_id)): Params<(String, String)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let (realm, user) = match target(&realm_name, &user_id).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+    let body = match request.content().filter(|bytes| !bytes.is_empty()) {
+        None => None,
+        Some(_) => match raw_json(&request) {
+            Some(body) => Some(body),
+            None => return Ok(admin_error(400, "The body must be a JSON array of roles.")),
+        },
+    };
+
+    let outcome = direct::remove(&realm, &Owner::User(user.id), &Level::Realm, body.as_ref()).await?;
+
+    Ok(outcome_response(outcome))
+}
+
+pub fn outcome_response(outcome: MappingOutcome) -> Response {
+    match outcome {
+        MappingOutcome::Done => NoContent.into_response(),
+        MappingOutcome::NotFound(message) => admin_error(404, message),
+        MappingOutcome::Invalid(message) => admin_error(400, &message),
+    }
+}
+
+async fn target(realm_name: &str, user_id: &str) -> laravel::Result<Result<(Realm, UserEntity), Response>> {
+    let Some(realm) = realm_by_name(realm_name).await? else {
+        return Ok(Err(admin_error(404, "Realm not found.")));
+    };
+
+    let Some(user) = user_in_realm(&realm.id, user_id).await? else {
+        return Ok(Err(admin_error(404, "User not found.")));
+    };
+
+    Ok(Ok((realm, user)))
 }
