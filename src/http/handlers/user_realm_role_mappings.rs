@@ -87,17 +87,25 @@ pub async fn destroy(
         Ok(found) => found,
         Err(response) => return Ok(response),
     };
-    let body = match request.content().filter(|bytes| !bytes.is_empty()) {
-        None => None,
-        Some(_) => match raw_json(&request) {
-            Some(body) => Some(body),
-            None => return Ok(admin_error(400, "The body must be a JSON array of roles.")),
-        },
+    let body = match delete_body(&request) {
+        Ok(body) => body,
+        Err(response) => return Ok(response),
     };
 
     let outcome = direct::remove(&realm, &Owner::User(user.id), &Level::Realm, body.as_ref()).await?;
 
     Ok(outcome_response(outcome))
+}
+
+/// `None` when the request carries no content at all, which means "every mapping".
+pub fn delete_body(request: &Request) -> Result<Option<serde_json::Value>, Response> {
+    if request.content().is_none_or(|bytes| bytes.is_empty()) {
+        return Ok(None);
+    }
+
+    raw_json(request)
+        .map(Some)
+        .ok_or_else(|| admin_error(400, "The body must be a JSON array of roles."))
 }
 
 pub fn outcome_response(outcome: MappingOutcome) -> Response {

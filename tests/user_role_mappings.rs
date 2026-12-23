@@ -605,3 +605,177 @@ async fn effective_roles_can_include_attributes(app: Application) -> laravel::Re
 
     Ok(())
 }
+
+const CLIENT_PATH: &str = "/admin/realms/acme/users/u1/role-mappings/clients/c1";
+
+#[laravel::test]
+async fn an_admin_manages_client_roles_of_a_user(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+    client_row(&acme, "c1", "shop").await?;
+    client_row(&acme, "c2", "blog").await?;
+    client_role_row(&acme, "c1", "cr1", "sell").await?;
+    client_role_row(&acme, "c1", "cr2", "audit").await?;
+    client_role_row(&acme, "c1", "cr3", "refund").await?;
+    client_role_row(&acme, "c2", "cr4", "post").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    map_to_user("u1", "cr4").await?;
+    map_to_user("u1", "r1").await?;
+
+    assert!(mapped_names(&app, &token, CLIENT_PATH).await.is_empty());
+
+    app.post(CLIENT_PATH)
+        .token(&token)
+        .json(json!([{"id": "cr1", "name": "sell"}, {"id": "cr2", "name": "audit"}, {"id": "cr3", "name": "refund"}]))
+        .await
+        .assert_status(204);
+    app.post(CLIENT_PATH)
+        .token(&token)
+        .json(json!([{"id": "cr1", "name": "sell"}]))
+        .await
+        .assert_status(204);
+    assert_eq!(
+        mapped_names(&app, &token, CLIENT_PATH).await,
+        ["audit", "refund", "sell"]
+    );
+    assert_eq!(mapping_count("u1").await?, 5);
+
+    app.delete(CLIENT_PATH)
+        .token(&token)
+        .json(json!([{"id": "cr1", "name": "sell"}]))
+        .await
+        .assert_status(204);
+    assert_eq!(mapped_names(&app, &token, CLIENT_PATH).await, ["audit", "refund"]);
+
+    app.delete(CLIENT_PATH).token(&token).await.assert_status(204);
+    assert!(mapped_names(&app, &token, CLIENT_PATH).await.is_empty());
+    assert_eq!(mapping_count("u1").await?, 2);
+
+    app.post(CLIENT_PATH)
+        .token(&token)
+        .json(json!({}))
+        .await
+        .assert_status(400);
+    app.delete(CLIENT_PATH).token(&token).body("{").await.assert_status(400);
+    app.get(CLIENT_PATH).await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn foreign_and_mismatched_client_roles_are_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    user_row(&acme, "u1", "jo").await?;
+    client_row(&acme, "c1", "shop").await?;
+    client_row(&acme, "c2", "blog").await?;
+    client_row(&other, "c9", "foreign").await?;
+    client_role_row(&acme, "c1", "cr1", "sell").await?;
+    client_role_row(&acme, "c2", "cr2", "post").await?;
+    client_role_row(&other, "c9", "cr9", "alien").await?;
+    role_row(&acme, "r1", "viewer").await?;
+
+    for roles in [
+        json!([{"id": "cr1", "name": "sell"}, {"id": "cr2", "name": "post"}]),
+        json!([{"id": "cr1", "name": "sell"}, {"id": "r1", "name": "viewer"}]),
+        json!([{"id": "cr1", "name": "sell"}, {"id": "cr9", "name": "alien"}]),
+        json!([{"id": "cr1", "name": "post"}]),
+    ] {
+        let response = app.post(CLIENT_PATH).token(&token).json(roles.clone()).await;
+        response.assert_status(404);
+        assert_eq!(response.json()["errorMessage"], "Role not found.");
+        app.delete(CLIENT_PATH)
+            .token(&token)
+            .json(roles)
+            .await
+            .assert_status(404);
+        assert_eq!(mapping_count("u1").await?, 0);
+    }
+
+    let on_realm = app
+        .post(REALM_PATH)
+        .token(&token)
+        .json(json!([{"id": "cr1", "name": "sell"}]))
+        .await;
+    on_realm.assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_level_assignable_and_effective_roles(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+    client_row(&acme, "c1", "shop").await?;
+    client_row(&acme, "c2", "blog").await?;
+    for (client, id, name) in [
+        ("c1", "direct", "direct"),
+        ("c1", "child", "child"),
+        ("c1", "by-group", "by-group"),
+        ("c1", "free", "free"),
+        ("c2", "elsewhere", "elsewhere"),
+        ("c2", "from-realm", "from-realm"),
+    ] {
+        client_role_row(&acme, client, id, name).await?;
+    }
+    role_row(&acme, "realm-role", "realm-role").await?;
+    map_to_user("u1", "direct").await?;
+    map_to_user("u1", "realm-role").await?;
+    composite("direct", "child").await?;
+    composite("realm-role", "from-realm").await?;
+    group_row(&acme, "g1", "team", " ").await?;
+    map_to_group("g1", "by-group").await?;
+    join("g1", "u1").await?;
+
+    let effective = mapped_names(&app, &token, &format!("{CLIENT_PATH}/composite")).await;
+    assert_eq!(sorted(effective), ["by-group", "child", "direct"]);
+    assert_eq!(
+        mapped_names(&app, &token, &format!("{CLIENT_PATH}/available")).await,
+        ["free"]
+    );
+    assert_eq!(
+        mapped_names(
+            &app,
+            &token,
+            "/admin/realms/acme/users/u1/role-mappings/clients/c2/composite"
+        )
+        .await,
+        ["from-realm"]
+    );
+
+    let full = app
+        .get(format!("{CLIENT_PATH}/composite?briefRepresentation=false"))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(full[0]["attributes"], json!({}));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn unknown_clients_are_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    user_row(&acme, "u1", "jo").await?;
+    client_row(&other, "c9", "foreign").await?;
+
+    for client in ["c9", "missing", "%00"] {
+        let base = format!("/admin/realms/acme/users/u1/role-mappings/clients/{client}");
+
+        for suffix in ["", "/available", "/composite"] {
+            let response = app.get(format!("{base}{suffix}")).token(&token).await;
+            response.assert_status(404);
+            assert_eq!(response.json()["errorMessage"], "Client not found.", "{base}{suffix}");
+        }
+
+        app.post(&base).token(&token).json(json!([])).await.assert_status(404);
+        app.delete(&base).token(&token).await.assert_status(404);
+    }
+
+    Ok(())
+}
