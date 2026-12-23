@@ -294,6 +294,15 @@ async fn mappers_are_listed_by_protocol(app: Application) -> laravel::Result<()>
             .await;
         unknown.assert_status(200);
         assert_eq!(unknown.json(), json!([]));
+
+        for odd in ["%00", "a%00b"] {
+            let response = app
+                .get(format!("{prefix}/protocol-mappers/protocol/{odd}"))
+                .token(&token)
+                .await;
+            response.assert_status(200);
+            assert_eq!(response.json(), json!([]));
+        }
     }
 
     Ok(())
@@ -1031,6 +1040,46 @@ async fn deleting_a_mapper_removes_its_rows(app: Application) -> laravel::Result
         .assert_status(204);
     assert_eq!(mapper_count().await?, 0);
     assert_eq!(rows_in("protocol_mapper_config").await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_mapper_can_be_saved_after_its_owner_changes_protocol(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&acme, "c2", Some("docker-v2")).await?;
+    mapper("client_id", "c1", "m1", "alpha", "openid-connect").await?;
+    db::table("client")
+        .filter(db::col("id").eq("c1"))
+        .update(values! { protocol: "saml" })
+        .await?;
+    let path = "/admin/realms/acme/clients/c1/protocol-mappers/models/m1";
+
+    let mut whole = app.get(path).token(&token).await.json();
+    assert_eq!(whole["protocol"], "openid-connect");
+    whole["name"] = json!("renamed");
+    app.put(path).token(&token).json(whole).await.assert_status(204);
+    assert_eq!(app.get(path).token(&token).await.json()["name"], "renamed");
+
+    app.put(path)
+        .token(&token)
+        .json(json!({"protocol": "saml"}))
+        .await
+        .assert_status(204);
+    app.put(path)
+        .token(&token)
+        .json(json!({"protocol": "ldap"}))
+        .await
+        .assert_status(400);
+
+    let created = app
+        .post("/admin/realms/acme/clients/c2/protocol-mappers/models")
+        .token(&token)
+        .json(json!({"name": "docker", "protocolMapper": "x", "protocol": "docker-v2"}))
+        .await;
+    created.assert_status(201);
 
     Ok(())
 }

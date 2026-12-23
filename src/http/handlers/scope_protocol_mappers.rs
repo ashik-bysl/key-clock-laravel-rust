@@ -56,7 +56,7 @@ pub async fn store(
         return Ok(admin_error(400, "The body must be valid JSON."));
     };
 
-    if let Err(message) = validate(&body, &owner) {
+    if let Err(message) = validate(&body, &owner, None) {
         return Ok(admin_error(400, &message));
     }
 
@@ -88,15 +88,15 @@ pub async fn update(
         return Ok(admin_error(404, OwnerKind::Scope.missing()));
     };
 
-    if mapper_in_owner(&owner, &mapper_id).await?.is_none() {
+    let Some(mapper) = mapper_in_owner(&owner, &mapper_id).await? else {
         return Ok(admin_error(404, "Protocol mapper not found."));
-    }
+    };
 
     let Some(body) = raw_json(&request) else {
         return Ok(admin_error(400, "The body must be valid JSON."));
     };
 
-    if let Err(message) = validate(&body, &owner) {
+    if let Err(message) = validate(&body, &owner, Some(&mapper.protocol)) {
         return Ok(admin_error(400, &message));
     }
 

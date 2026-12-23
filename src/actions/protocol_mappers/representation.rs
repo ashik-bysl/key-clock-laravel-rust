@@ -90,6 +90,10 @@ pub async fn mappers_by_owner(kind: OwnerKind, owner_ids: &[String]) -> laravel:
 }
 
 pub async fn mappers_of(owner: &Owner, protocol: Option<&str>) -> laravel::Result<Vec<ProtocolMapper>> {
+    if protocol.is_some_and(|protocol| protocol.contains('\0')) {
+        return Ok(Vec::new());
+    }
+
     let mut query = ProtocolMapper::query().filter(col(owner.kind.column()).eq(owner.id.as_str()));
 
     if let Some(protocol) = protocol {
@@ -114,7 +118,8 @@ pub async fn mapper_in_owner(owner: &Owner, mapper_id: &str) -> laravel::Result<
 const MOST_CONFIG_ENTRIES: usize = 200;
 const PROTOCOLS: [&str; 2] = ["openid-connect", "saml"];
 
-pub fn validate(body: &Value, owner: &Owner) -> Result<(), String> {
+/// `stored` is the protocol of the mapper being updated, which stays valid when the owner has since changed protocol.
+pub fn validate(body: &Value, owner: &Owner, stored: Option<&str>) -> Result<(), String> {
     let Some(body) = body.as_object() else {
         return Err("The body must be a JSON object.".to_string());
     };
@@ -141,12 +146,17 @@ pub fn validate(body: &Value, owner: &Owner) -> Result<(), String> {
     }
 
     if let Some(value) = present(body, "protocol") {
-        let Some(protocol) = value.as_str().filter(|protocol| PROTOCOLS.contains(protocol)) else {
+        let Some(protocol) = value.as_str() else {
             return Err("Unknown protocol.".to_string());
         };
 
-        if protocol != owner.protocol {
-            return Err("Protocol does not match the owner.".to_string());
+        if protocol != owner.protocol && Some(protocol) != stored {
+            return Err(if PROTOCOLS.contains(&protocol) {
+                "Protocol does not match the owner."
+            } else {
+                "Unknown protocol."
+            }
+            .to_string());
         }
     }
 
