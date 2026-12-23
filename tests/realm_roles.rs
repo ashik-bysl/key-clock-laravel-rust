@@ -695,3 +695,241 @@ async fn deleting_a_realm_still_works_with_roles(app: Application) -> laravel::R
 
     Ok(())
 }
+
+fn composites_path(realm: &str, name: &str) -> String {
+    format!("/admin/realms/{realm}/roles/{name}/composites")
+}
+
+async fn client_row(realm: &Realm, id: &str, client_id: &str) -> laravel::Result<Client> {
+    create!(Client {
+        id: id,
+        client_id: client_id,
+        realm_id: realm.id.clone(),
+        enabled: true,
+        protocol: "openid-connect"
+    })
+    .await
+}
+
+async fn client_role_row(realm: &Realm, client: &str, id: &str, name: &str) -> laravel::Result<KeycloakRole> {
+    create!(KeycloakRole {
+        id: id,
+        name: name,
+        client_role: true,
+        client: client,
+        realm_id: realm.id.clone(),
+        client_realm_constraint: client
+    })
+    .await
+}
+
+async fn child_count(parent: &str) -> laravel::Result<u64> {
+    db::table("composite_role")
+        .filter(db::col("composite").eq(parent))
+        .count()
+        .await
+}
+
+#[laravel::test]
+async fn composite_routes_require_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+    let path = composites_path("master", "admin");
+
+    app.get(&path).await.assert_status(401);
+    app.post(&path).json(json!([])).await.assert_status(401);
+    app.delete(&path).json(json!([])).await.assert_status(401);
+    app.get(format!("{path}/realm")).await.assert_status(401);
+    app.get(format!("{path}/clients/c1")).await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_adds_lists_and_removes_composites(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c1", "app").await?;
+    client_row(&other, "c9", "foreign").await?;
+    role_row(&acme, "r1", "parent").await?;
+    role_row(&acme, "r2", "editor").await?;
+    role_row(&acme, "r4", "viewer").await?;
+    client_role_row(&acme, "c1", "r3", "manager").await?;
+    let path = composites_path("acme", "parent");
+
+    app.get(&path)
+        .token(&token)
+        .await
+        .assert_status(200)
+        .assert_json(json!([]));
+
+    app.post(&path)
+        .token(&token)
+        .json(json!([{ "id": "r2", "name": "ignored" }, { "id": "r3" }]))
+        .await
+        .assert_status(204);
+    app.post(&path)
+        .token(&token)
+        .json(json!([{ "id": "r2" }, { "id": "r2" }]))
+        .await
+        .assert_status(204);
+    assert_eq!(child_count("r1").await?, 2);
+    app.post(&path).token(&token).json(json!([])).await.assert_status(204);
+
+    let listed = app.get(&path).token(&token).await.json();
+    let listed = listed.as_array().expect("a list");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0]["name"], "editor");
+    assert_eq!(listed[1]["name"], "manager");
+    assert_eq!(listed[1]["clientRole"], true);
+    assert_eq!(listed[1]["containerId"], "c1");
+    assert!(listed[0].get("attributes").is_none());
+    assert_eq!(
+        app.get(role_path("acme", "parent")).token(&token).await.json()["composite"],
+        true
+    );
+
+    assert_eq!(names(&app, &token, &format!("{path}/realm")).await, ["editor"]);
+    assert_eq!(names(&app, &token, &format!("{path}/clients/c1")).await, ["manager"]);
+    for client in ["c9", "missing", "a%00b"] {
+        let response = app.get(format!("{path}/clients/{client}")).token(&token).await;
+        response.assert_status(404);
+        assert_eq!(response.json()["errorMessage"], "Client not found.");
+    }
+
+    app.delete(&path)
+        .token(&token)
+        .json(json!([{ "id": "r2" }, { "id": "r4" }]))
+        .await
+        .assert_status(204);
+    assert_eq!(names(&app, &token, &path).await, ["manager"]);
+    app.delete(&path)
+        .token(&token)
+        .json(json!([{ "id": "r3" }]))
+        .await
+        .assert_status(204);
+    assert!(names(&app, &token, &path).await.is_empty());
+    assert_eq!(
+        app.get(role_path("acme", "parent")).token(&token).await.json()["composite"],
+        false
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn composites_cannot_form_a_cycle(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    for index in 0..300 {
+        role_row(&acme, &format!("x{index}"), &format!("x{index}")).await?;
+    }
+    for name in ["a", "b", "c", "d"] {
+        role_row(&acme, name, name).await?;
+    }
+    let add = |parent: &str, child: &str| {
+        app.post(composites_path("acme", parent))
+            .token(&token)
+            .json(json!([{ "id": child }]))
+    };
+
+    add("a", "a").await.assert_status(400);
+    add("a", "b").await.assert_status(204);
+    let response = add("b", "a").await;
+    response.assert_status(400);
+    assert!(response.json()["errorMessage"].is_string());
+
+    for index in 0..299 {
+        add(&format!("x{index}"), &format!("x{}", index + 1))
+            .await
+            .assert_status(204);
+    }
+    add("x299", "x0").await.assert_status(400);
+    add("x150", "x10").await.assert_status(400);
+    add("x0", "x299").await.assert_status(204);
+
+    add("a", "c").await.assert_status(204);
+    add("b", "d").await.assert_status(204);
+    add("c", "d").await.assert_status(204);
+    add("d", "a").await.assert_status(400);
+    add("d", "c").await.assert_status(400);
+
+    assert_eq!(child_count("a").await?, 2);
+    assert_eq!(child_count("x299").await?, 0);
+    assert_eq!(child_count("d").await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn composites_with_unknown_or_foreign_roles_are_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&other, "c9", "foreign").await?;
+    role_row(&acme, "r1", "parent").await?;
+    role_row(&acme, "r2", "child").await?;
+    role_row(&other, "r3", "outsider").await?;
+    client_role_row(&other, "c9", "r4", "foreign-client-role").await?;
+    role_row(&other, "r5", "foreign-parent").await?;
+    let path = composites_path("acme", "parent");
+
+    for bad in ["r3", "r4", "missing", "a%00b"] {
+        app.post(&path)
+            .token(&token)
+            .json(json!([{ "id": "r2" }, { "id": bad }]))
+            .await
+            .assert_status(404);
+        app.delete(&path)
+            .token(&token)
+            .json(json!([{ "id": bad }]))
+            .await
+            .assert_status(404);
+    }
+    assert_eq!(child_count("r1").await?, 0);
+
+    app.post(composites_path("acme", "missing"))
+        .token(&token)
+        .json(json!([{ "id": "r2" }]))
+        .await
+        .assert_status(404);
+    app.post(composites_path("acme", "foreign-parent"))
+        .token(&token)
+        .json(json!([{ "id": "r2" }]))
+        .await
+        .assert_status(404);
+    app.get(composites_path("acme", "foreign-parent"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.get(composites_path("nope", "parent"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    assert_eq!(child_count("r5").await?, 0);
+
+    for body in [
+        json!({ "id": "r2" }),
+        json!(["r2"]),
+        json!([{ "name": "child" }]),
+        json!([{ "id": 5 }]),
+        json!([null]),
+        json!("text"),
+        json!(
+            (0..1001)
+                .map(|index| json!({ "id": format!("n{index}") }))
+                .collect::<Vec<_>>()
+        ),
+    ] {
+        app.post(&path)
+            .token(&token)
+            .json(body.clone())
+            .await
+            .assert_status(400);
+        app.delete(&path).token(&token).json(body).await.assert_status(400);
+    }
+    app.post(&path).token(&token).body("{nope").await.assert_status(400);
+    assert_eq!(child_count("r1").await?, 0);
+
+    Ok(())
+}

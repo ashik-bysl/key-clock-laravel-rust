@@ -386,3 +386,69 @@ async fn deleting_a_client_removes_its_roles_and_their_mappings(app: Application
 
     Ok(())
 }
+
+#[laravel::test]
+async fn client_role_composites_work(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c1", "app").await?;
+    client_row(&acme, "c2", "second").await?;
+    client_row(&other, "c9", "foreign").await?;
+    client_role_row(&acme, "c1", "r1", "manager").await?;
+    client_role_row(&acme, "c1", "r2", "auditor").await?;
+    client_role_row(&acme, "c2", "r3", "reader").await?;
+    client_role_row(&other, "c9", "r4", "foreign-role").await?;
+    realm_role_row(&acme, "r5", "member").await?;
+    let path = format!("{}/composites", role_path("acme", "c1", "manager"));
+
+    app.post(&path)
+        .token(&token)
+        .json(json!([{ "id": "r2" }, { "id": "r3" }, { "id": "r5" }]))
+        .await
+        .assert_status(204);
+    assert_eq!(names(&app, &token, &path).await, ["auditor", "member", "reader"]);
+    assert_eq!(names(&app, &token, &format!("{path}/realm")).await, ["member"]);
+    assert_eq!(names(&app, &token, &format!("{path}/clients/c1")).await, ["auditor"]);
+    assert_eq!(names(&app, &token, &format!("{path}/clients/c2")).await, ["reader"]);
+    app.get(format!("{path}/clients/c9"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    assert_eq!(
+        app.get(role_path("acme", "c1", "manager")).token(&token).await.json()["composite"],
+        true
+    );
+
+    app.post(&path)
+        .token(&token)
+        .json(json!([{ "id": "r4" }]))
+        .await
+        .assert_status(404);
+    app.post(&path)
+        .token(&token)
+        .json(json!([{ "id": "r1" }]))
+        .await
+        .assert_status(400);
+    app.delete(&path)
+        .token(&token)
+        .json(json!([{ "id": "r3" }]))
+        .await
+        .assert_status(204);
+    assert_eq!(names(&app, &token, &path).await, ["auditor", "member"]);
+
+    app.get(format!("{}/composites", role_path("acme", "c2", "manager")))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.get(format!("{}/composites", role_path("acme", "c9", "manager")))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.get(format!("{}/composites", role_path("acme", "c1", "reader")))
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}

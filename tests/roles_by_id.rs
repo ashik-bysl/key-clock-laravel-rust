@@ -78,6 +78,19 @@ async fn role_attribute(role_id: &str, name: &str, value: &str) -> laravel::Resu
     Ok(())
 }
 
+async fn names(app: &Application, token: &str, path: &str) -> Vec<String> {
+    let response = app.get(path).token(token).await;
+    response.assert_status(200);
+
+    response
+        .json()
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|role| role["name"].as_str().expect("a name").to_string())
+        .collect()
+}
+
 fn id_path(realm: &str, id: &str) -> String {
     format!("/admin/realms/{realm}/roles-by-id/{id}")
 }
@@ -198,6 +211,87 @@ async fn protected_roles_cannot_be_deleted_or_renamed(app: Application) -> larav
         .token(&token)
         .await
         .assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn composites_by_id_support_search_and_paging(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c1", "app").await?;
+    client_row(&other, "c9", "foreign").await?;
+    realm_role_row(&acme, "parent", "parent").await?;
+    realm_role_row(&other, "outsider", "outsider").await?;
+    for index in 0..5 {
+        realm_role_row(&acme, &format!("child{index}"), &format!("child{index}")).await?;
+    }
+    client_role_row(&acme, "c1", "cr", "manager").await?;
+    let path = format!("{}/composites", id_path("acme", "parent"));
+    let children: Vec<_> = (0..5)
+        .map(|index| json!({ "id": format!("child{index}") }))
+        .chain([json!({ "id": "cr" })])
+        .collect();
+
+    app.post(&path)
+        .token(&token)
+        .json(json!(children))
+        .await
+        .assert_status(204);
+    assert_eq!(names(&app, &token, &path).await.len(), 6);
+    assert_eq!(names(&app, &token, &format!("{path}?search=CHILD")).await.len(), 5);
+    assert_eq!(names(&app, &token, &format!("{path}?search=man")).await, ["manager"]);
+    assert_eq!(
+        names(&app, &token, &format!("{path}?first=1&max=2")).await,
+        ["child1", "child2"]
+    );
+    assert_eq!(names(&app, &token, &format!("{path}?first=99")).await.len(), 0);
+    assert_eq!(names(&app, &token, &format!("{path}/realm")).await.len(), 5);
+    assert_eq!(names(&app, &token, &format!("{path}/clients/c1")).await, ["manager"]);
+    app.get(format!("{path}/clients/c9"))
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    app.post(&path)
+        .token(&token)
+        .json(json!([{ "id": "outsider" }]))
+        .await
+        .assert_status(404);
+    app.post(&path)
+        .token(&token)
+        .json(json!([{ "id": "parent" }]))
+        .await
+        .assert_status(400);
+    app.delete(&path)
+        .token(&token)
+        .json(json!([{ "id": "child0" }, { "id": "child1" }]))
+        .await
+        .assert_status(204);
+    assert_eq!(names(&app, &token, &path).await.len(), 4);
+    app.get(format!("{}/composites", id_path("acme", "outsider")))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.get(format!("{}/composites", id_path("acme", "missing")))
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn composite_routes_by_id_require_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+    let path = format!("{}/composites", id_path("master", "x"));
+
+    app.get(&path).await.assert_status(401);
+    app.post(&path).json(json!([])).await.assert_status(401);
+    app.delete(&path).json(json!([])).await.assert_status(401);
+    app.get(format!("{path}/realm")).await.assert_status(401);
+    app.get(format!("{path}/clients/c1")).await.assert_status(401);
 
     Ok(())
 }
