@@ -14,6 +14,8 @@ pub mod role_composites_by_id;
 pub mod roles_by_id;
 pub mod token;
 pub mod user_password;
+pub mod user_realm_role_mappings;
+pub mod user_role_mappings;
 pub mod user_unmanaged_attributes;
 pub mod users;
 pub mod welcome;

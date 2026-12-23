@@ -6,7 +6,7 @@ use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
     client_role_composites, client_role_holders, client_roles, clients, group_children, groups, realm_logout,
     realm_role_composites, realm_role_holders, realm_roles, realm_sessions, realms, role_composites_by_id, roles_by_id,
-    token, user_password, user_unmanaged_attributes, users, whoami,
+    token, user_password, user_realm_role_mappings, user_role_mappings, user_unmanaged_attributes, users, whoami,
 };
 
 pub fn routes(route: &mut Router) {
@@ -138,6 +138,14 @@ pub fn routes(route: &mut Router) {
             route.put("/realms/{realm}/users/{user-id}", users::update);
             route.delete("/realms/{realm}/users/{user-id}", users::destroy);
             route.put("/realms/{realm}/users/{user-id}/reset-password", user_password::update);
+            route.get(
+                "/realms/{realm}/users/{user-id}/role-mappings",
+                user_role_mappings::index,
+            );
+            route.get(
+                "/realms/{realm}/users/{user-id}/role-mappings/realm",
+                user_realm_role_mappings::index,
+            );
             route.get(
                 "/realms/{realm}/users/{user-id}/unmanagedAttributes",
                 user_unmanaged_attributes::show,
