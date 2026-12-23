@@ -4,10 +4,11 @@ use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
-    client_protocol_mappers, client_protocol_mappers_by_protocol, client_role_composites, client_role_holders,
-    client_roles, client_scopes, clients, group_children, group_client_role_mappings, group_realm_role_mappings,
-    group_role_mappings, groups, realm_logout, realm_role_composites, realm_role_holders, realm_roles, realm_sessions,
-    realms, role_composites_by_id, roles_by_id, scope_protocol_mappers, scope_protocol_mappers_by_protocol, token,
+    client_protocol_mapper_batches, client_protocol_mappers, client_protocol_mappers_by_protocol,
+    client_role_composites, client_role_holders, client_roles, client_scopes, clients, group_children,
+    group_client_role_mappings, group_realm_role_mappings, group_role_mappings, groups, realm_logout,
+    realm_role_composites, realm_role_holders, realm_roles, realm_sessions, realms, role_composites_by_id, roles_by_id,
+    scope_protocol_mapper_batches, scope_protocol_mappers, scope_protocol_mappers_by_protocol, token,
     user_client_role_mappings, user_password, user_realm_role_mappings, user_role_mappings, user_unmanaged_attributes,
     users, whoami,
 };
@@ -238,6 +239,30 @@ pub fn routes(route: &mut Router) {
             route.get(
                 "/realms/{realm}/client-templates/{client-scope-id}/protocol-mappers/protocol/{protocol}",
                 scope_protocol_mappers_by_protocol::index,
+            );
+            route.post(
+                "/realms/{realm}/clients/{client-uuid}/protocol-mappers/models",
+                client_protocol_mappers::store,
+            );
+            route.post(
+                "/realms/{realm}/clients/{client-uuid}/protocol-mappers/add-models",
+                client_protocol_mapper_batches::store,
+            );
+            route.post(
+                "/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models",
+                scope_protocol_mappers::store,
+            );
+            route.post(
+                "/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/add-models",
+                scope_protocol_mapper_batches::store,
+            );
+            route.post(
+                "/realms/{realm}/client-templates/{client-scope-id}/protocol-mappers/models",
+                scope_protocol_mappers::store,
+            );
+            route.post(
+                "/realms/{realm}/client-templates/{client-scope-id}/protocol-mappers/add-models",
+                scope_protocol_mapper_batches::store,
             );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);

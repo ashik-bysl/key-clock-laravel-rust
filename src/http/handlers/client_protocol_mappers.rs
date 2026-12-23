@@ -1,8 +1,12 @@
 use laravel::prelude::*;
 
+use crate::actions::protocol_mappers::lifecycle::{MapperOutcome, create_mapper};
 use crate::actions::protocol_mappers::owner::{OwnerKind, client_owner};
-use crate::actions::protocol_mappers::representation::{mapper_in_owner, mapper_json, mappers_json, mappers_of};
+use crate::actions::protocol_mappers::representation::{
+    location, mapper_in_owner, mapper_json, mappers_json, mappers_of, missing_field, validate,
+};
 use crate::actions::realms::lifecycle::realm_by_name;
+use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
 
 pub async fn index(Params((realm_name, client_id)): Params<(String, String)>) -> laravel::Result<Response> {
@@ -33,4 +37,40 @@ pub async fn show(
     };
 
     Ok(Json(mapper_json(&mapper).await?).into_response())
+}
+
+pub async fn store(
+    Params((realm_name, client_id)): Params<(String, String)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(owner) = client_owner(&realm.id, &client_id).await? else {
+        return Ok(admin_error(404, OwnerKind::Client.missing()));
+    };
+
+    let Some(body) = raw_json(&request) else {
+        return Ok(admin_error(400, "The body must be valid JSON."));
+    };
+
+    if let Err(message) = validate(&body, &owner) {
+        return Ok(admin_error(400, &message));
+    }
+
+    let body = body.as_object().expect("validated as an object");
+
+    if let Some(field) = missing_field(body) {
+        return Ok(admin_error(400, &format!("The {field} is required.")));
+    }
+
+    match create_mapper(&realm.id, &owner, body).await? {
+        MapperOutcome::Saved(id) => Ok(String::new()
+            .with_status(201)
+            .into_response()
+            .with_header("Location", location(&realm_name, &owner, &id))),
+        MapperOutcome::NameUsed => Ok(admin_error(409, "Protocol mapper exists with same name.")),
+        MapperOutcome::NotFound => Ok(admin_error(404, OwnerKind::Client.missing())),
+    }
 }

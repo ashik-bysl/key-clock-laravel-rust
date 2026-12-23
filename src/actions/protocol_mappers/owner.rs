@@ -44,3 +44,10 @@ pub async fn scope_owner(realm_id: &str, id: &str) -> laravel::Result<Option<Own
         id: scope.id,
     }))
 }
+
+pub async fn find_owner(realm_id: &str, kind: OwnerKind, id: &str) -> laravel::Result<Option<Owner>> {
+    match kind {
+        OwnerKind::Client => client_owner(realm_id, id).await,
+        OwnerKind::Scope => scope_owner(realm_id, id).await,
+    }
+}

@@ -298,3 +298,420 @@ async fn mappers_are_listed_by_protocol(app: Application) -> laravel::Result<()>
 
     Ok(())
 }
+
+async fn mapper_count() -> laravel::Result<u64> {
+    db::table("protocol_mapper").count().await
+}
+
+fn base_mapper(name: &str) -> Value {
+    json!({"name": name, "protocolMapper": "oidc-usermodel-property-mapper"})
+}
+
+#[laravel::test]
+async fn an_admin_creates_a_protocol_mapper(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", None).await?;
+    scope_row(&acme, "s1", "profile", "saml").await?;
+
+    for (prefix, kind) in OWNERS {
+        let response = app
+            .post(format!("{prefix}/protocol-mappers/models"))
+            .token(&token)
+            .json(json!({
+                "name": format!(" {kind} mapper "),
+                "protocolMapper": "oidc-usermodel-property-mapper",
+                "id": "ignored",
+                "consentRequired": true,
+                "unknown": 1,
+                "config": {"claim.name": "email", "multivalued": true, "limit": 5}
+            }))
+            .await;
+        response.assert_status(201);
+        assert_eq!(response.text(), "");
+
+        let location = response.header("Location").expect("a location");
+        let owner = if kind == "client" {
+            "clients/c1"
+        } else {
+            "client-scopes/s1"
+        };
+        assert!(
+            location.contains(&format!("/admin/realms/acme/{owner}/protocol-mappers/models/")),
+            "{location}"
+        );
+
+        let path = location
+            .split_once("/admin/realms")
+            .map(|(_, rest)| format!("/admin/realms{rest}"));
+        let shown = app.get(path.expect("a path")).token(&token).await;
+        shown.assert_status(200);
+        let body = shown.json();
+        assert_ne!(body["id"], "ignored");
+        assert_eq!(body["name"], format!("{kind} mapper"));
+        assert_eq!(
+            body["protocol"],
+            if kind == "client" { "openid-connect" } else { "saml" }
+        );
+        assert_eq!(body["consentRequired"], false);
+        assert_eq!(
+            body["config"],
+            json!({"claim.name": "email", "multivalued": "true", "limit": "5"})
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn names_are_unique_per_owner(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&acme, "c2", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", "openid-connect").await?;
+    mapper("client_id", "c1", "m1", "alpha", "openid-connect").await?;
+
+    let taken = app
+        .post("/admin/realms/acme/clients/c1/protocol-mappers/models")
+        .token(&token)
+        .json(base_mapper("alpha"))
+        .await;
+    taken.assert_status(409);
+    assert_eq!(taken.json()["errorMessage"], "Protocol mapper exists with same name.");
+
+    app.post("/admin/realms/acme/clients/c1/protocol-mappers/models")
+        .token(&token)
+        .json(base_mapper(" alpha "))
+        .await
+        .assert_status(409);
+
+    for (path, name) in [
+        ("/admin/realms/acme/clients/c1/protocol-mappers/models", "Alpha"),
+        ("/admin/realms/acme/clients/c2/protocol-mappers/models", "alpha"),
+        ("/admin/realms/acme/client-scopes/s1/protocol-mappers/models", "alpha"),
+        (
+            "/admin/realms/acme/client-templates/s1/protocol-mappers/models",
+            "ünï cödé",
+        ),
+    ] {
+        app.post(path)
+            .token(&token)
+            .json(base_mapper(name))
+            .await
+            .assert_status(201);
+    }
+
+    let before = mapper_count().await?;
+
+    for body in [
+        json!([base_mapper("alpha")]),
+        json!([base_mapper("fresh"), base_mapper("alpha")]),
+        json!([base_mapper("twice"), base_mapper(" twice ")]),
+    ] {
+        let response = app
+            .post("/admin/realms/acme/clients/c1/protocol-mappers/add-models")
+            .token(&token)
+            .json(body.clone())
+            .await;
+        assert_eq!(response.status(), 409, "{body}");
+    }
+
+    app.post("/admin/realms/acme/client-scopes/s1/protocol-mappers/add-models")
+        .token(&token)
+        .json(json!([base_mapper("alpha")]))
+        .await
+        .assert_status(409);
+    assert_eq!(mapper_count().await?, before);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_mapper_must_match_the_protocol_of_its_owner(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&acme, "c2", None).await?;
+    client_row(&acme, "c3", Some("saml")).await?;
+    scope_row(&acme, "s1", "profile", "saml").await?;
+
+    for (path, protocol, status, message) in [
+        ("/clients/c1", "saml", 400, "Protocol does not match the owner."),
+        ("/clients/c1", "ldap", 400, "Unknown protocol."),
+        ("/clients/c1", "openid-connect", 201, ""),
+        ("/clients/c2", "saml", 400, "Protocol does not match the owner."),
+        ("/clients/c2", "openid-connect", 201, ""),
+        (
+            "/clients/c3",
+            "openid-connect",
+            400,
+            "Protocol does not match the owner.",
+        ),
+        ("/clients/c3", "saml", 201, ""),
+        (
+            "/client-scopes/s1",
+            "openid-connect",
+            400,
+            "Protocol does not match the owner.",
+        ),
+        (
+            "/client-templates/s1",
+            "openid-connect",
+            400,
+            "Protocol does not match the owner.",
+        ),
+        ("/client-scopes/s1", "saml", 201, ""),
+    ] {
+        let mut body = base_mapper("m");
+        body["protocol"] = json!(protocol);
+        let response = app
+            .post(format!("/admin/realms/acme{path}/protocol-mappers/models"))
+            .token(&token)
+            .json(body)
+            .await;
+        assert_eq!(response.status(), status, "{path} {protocol}");
+
+        if status == 400 {
+            assert_eq!(response.json()["errorMessage"], message, "{path} {protocol}");
+        }
+    }
+
+    let mut mismatch = base_mapper("bulk");
+    mismatch["protocol"] = json!("saml");
+    app.post("/admin/realms/acme/clients/c1/protocol-mappers/add-models")
+        .token(&token)
+        .json(json!([mismatch]))
+        .await
+        .assert_status(400);
+
+    let list = app
+        .get("/admin/realms/acme/clients/c2/protocol-mappers/models")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(list[0]["protocol"], "openid-connect");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_mappers_are_400(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    let long = "x".repeat(256);
+    let many: serde_json::Map<String, Value> = (0..201).map(|n| (format!("a{n}"), json!("v"))).collect();
+    let with = |key: &str, value: Value| {
+        let mut body = base_mapper("ok");
+        body[key] = value;
+        body
+    };
+
+    let bad_single = [
+        json!([]),
+        json!("mapper"),
+        json!({}),
+        json!({"protocolMapper": "x"}),
+        json!({"name": "ok"}),
+        with("name", json!(null)),
+        with("name", json!("")),
+        with("name", json!("   ")),
+        with("name", json!(5)),
+        with("name", json!(long)),
+        with("name", json!("bad\u{0}name")),
+        with("name", json!("bad\nname")),
+        with("protocolMapper", json!(null)),
+        with("protocolMapper", json!("")),
+        with("protocolMapper", json!(5)),
+        with("protocolMapper", json!(long)),
+        with("protocolMapper", json!("a\u{0}")),
+        with("protocol", json!(5)),
+        with("protocol", json!("ldap")),
+        with("protocol", json!("saml")),
+        with("config", json!([])),
+        with("config", json!("x")),
+        with("config", json!({"": "v"})),
+        with("config", json!({"a": null})),
+        with("config", json!({"a": ["x"]})),
+        with("config", json!({"a": {"x": 1}})),
+        with("config", json!({"a": "x".repeat(2049)})),
+        with("config", json!({"a\u{0}": "v"})),
+        with("config", json!({"a": "v\u{0}"})),
+        with("config", json!(many)),
+    ];
+
+    for body in &bad_single {
+        let response = app
+            .post("/admin/realms/acme/clients/c1/protocol-mappers/models")
+            .token(&token)
+            .json(body.clone())
+            .await;
+        assert_eq!(response.status(), 400, "{body}");
+    }
+
+    let hundred_and_one: Vec<Value> = (0..101).map(|n| base_mapper(&format!("m{n}"))).collect();
+    let mut bad_bulk = vec![
+        json!({}),
+        json!("mapper"),
+        json!(null),
+        json!([1]),
+        json!([null]),
+        json!([base_mapper("fine"), {"name": "no mapper"}]),
+        json!(hundred_and_one),
+    ];
+    bad_bulk.extend(bad_single.iter().skip(2).map(|body| json!([base_mapper("fine"), body])));
+
+    for body in &bad_bulk {
+        let response = app
+            .post("/admin/realms/acme/clients/c1/protocol-mappers/add-models")
+            .token(&token)
+            .json(body.clone())
+            .await;
+        assert_eq!(response.status(), 400, "{body}");
+    }
+
+    for path in ["models", "add-models"] {
+        app.post(format!("/admin/realms/acme/clients/c1/protocol-mappers/{path}"))
+            .token(&token)
+            .body("{")
+            .await
+            .assert_status(400);
+        app.post(format!("/admin/realms/acme/clients/c1/protocol-mappers/{path}"))
+            .token(&token)
+            .await
+            .assert_status(400);
+    }
+
+    assert_eq!(mapper_count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bulk_create_adds_every_mapper(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", "saml").await?;
+
+    let mut with_config = base_mapper("second");
+    with_config["config"] = json!({"claim.name": "mail"});
+    app.post("/admin/realms/acme/clients/c1/protocol-mappers/add-models")
+        .token(&token)
+        .json(json!([base_mapper("first"), with_config]))
+        .await
+        .assert_status(204);
+
+    let list = app
+        .get("/admin/realms/acme/clients/c1/protocol-mappers/models")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(names(&list), ["first", "second"]);
+    assert_eq!(list[1]["config"], json!({"claim.name": "mail"}));
+
+    for family in ["client-scopes", "client-templates"] {
+        let mut body = base_mapper(&format!("{family} one"));
+        body["protocol"] = json!("saml");
+        app.post(format!("/admin/realms/acme/{family}/s1/protocol-mappers/add-models"))
+            .token(&token)
+            .json(json!([body]))
+            .await
+            .assert_status(204);
+    }
+
+    app.post("/admin/realms/acme/client-scopes/s1/protocol-mappers/add-models")
+        .token(&token)
+        .json(json!([]))
+        .await
+        .assert_status(204);
+    let scope = app
+        .get("/admin/realms/acme/client-scopes/s1/protocol-mappers/models")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(scope.as_array().expect("a list").len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bulk_create_is_all_or_nothing(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    mapper("client_id", "c1", "m1", "taken", "openid-connect").await?;
+
+    for (body, status) in [
+        (
+            json!([base_mapper("one"), base_mapper("two"), base_mapper("taken")]),
+            409,
+        ),
+        (json!([base_mapper("one"), base_mapper("one")]), 409),
+        (json!([base_mapper("one"), {"name": "two"}]), 400),
+    ] {
+        let response = app
+            .post("/admin/realms/acme/clients/c1/protocol-mappers/add-models")
+            .token(&token)
+            .json(body.clone())
+            .await;
+        assert_eq!(response.status(), status, "{body}");
+    }
+
+    assert_eq!(mapper_count().await?, 1);
+    assert_eq!(rows_in("protocol_mapper_config").await?, 0);
+
+    Ok(())
+}
+
+async fn rows_in(table: &str) -> laravel::Result<u64> {
+    db::table(table).count().await
+}
+
+#[laravel::test]
+async fn creating_a_mapper_needs_a_token_and_a_known_owner(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&other, "c9", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", "openid-connect").await?;
+
+    for (prefix, _) in OWNERS {
+        for path in ["models", "add-models"] {
+            let body = if path == "models" {
+                base_mapper("x")
+            } else {
+                json!([base_mapper("x")])
+            };
+            app.post(format!("{prefix}/protocol-mappers/{path}"))
+                .json(body)
+                .await
+                .assert_status(401);
+        }
+    }
+
+    for (path, message) in [
+        ("/admin/realms/acme/clients/c9", "Client not found."),
+        ("/admin/realms/acme/clients/s1", "Client not found."),
+        ("/admin/realms/acme/clients/%00", "Client not found."),
+        ("/admin/realms/acme/client-scopes/c1", "Client scope not found."),
+        ("/admin/realms/acme/client-templates/missing", "Client scope not found."),
+        ("/admin/realms/missing/clients/c1", "Realm not found."),
+    ] {
+        for (suffix, body) in [("models", base_mapper("x")), ("add-models", json!([base_mapper("x")]))] {
+            let response = app
+                .post(format!("{path}/protocol-mappers/{suffix}"))
+                .token(&token)
+                .json(body)
+                .await;
+            response.assert_status(404);
+            assert_eq!(response.json()["errorMessage"], message, "{path}");
+        }
+    }
+
+    assert_eq!(mapper_count().await?, 0);
+
+    Ok(())
+}
