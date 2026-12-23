@@ -144,7 +144,7 @@ pub async fn destroy(Params((realm_name, client_uuid)): Params<(String, String)>
         return Ok(admin_error(400, "Cannot delete the admin console client."));
     }
 
-    delete_client(&client.id).await?;
+    delete_client(&realm.id, &client.id).await?;
 
     Ok(NoContent.into_response())
 }

@@ -4,8 +4,9 @@ use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
-    clients, group_children, groups, realm_logout, realm_sessions, realms, token, user_password,
-    user_unmanaged_attributes, users, whoami,
+    client_role_composites, client_role_holders, client_roles, clients, group_children, groups, realm_logout,
+    realm_role_composites, realm_role_holders, realm_roles, realm_sessions, realms, role_composites_by_id, roles_by_id,
+    token, user_password, user_unmanaged_attributes, users, whoami,
 };
 
 pub fn routes(route: &mut Router) {
@@ -36,8 +37,100 @@ pub fn routes(route: &mut Router) {
             route.get("/realms/{realm}/groups/{group-id}", groups::show);
             route.put("/realms/{realm}/groups/{group-id}", groups::update);
             route.delete("/realms/{realm}/groups/{group-id}", groups::destroy);
+            route.get("/realms/{realm}/roles", realm_roles::index);
+            route.post("/realms/{realm}/roles", realm_roles::store);
+            route.get("/realms/{realm}/roles/{role-name}", realm_roles::show);
+            route.get(
+                "/realms/{realm}/roles/{role-name}/composites",
+                realm_role_composites::index,
+            );
+            route.post(
+                "/realms/{realm}/roles/{role-name}/composites",
+                realm_role_composites::store,
+            );
+            route.delete(
+                "/realms/{realm}/roles/{role-name}/composites",
+                realm_role_composites::destroy,
+            );
+            route.get(
+                "/realms/{realm}/roles/{role-name}/composites/realm",
+                realm_role_composites::realm,
+            );
+            route.get(
+                "/realms/{realm}/roles/{role-name}/composites/clients/{client-uuid}",
+                realm_role_composites::clients,
+            );
+            route.get("/realms/{realm}/roles/{role-name}/users", realm_role_holders::users);
+            route.get("/realms/{realm}/roles/{role-name}/groups", realm_role_holders::groups);
+            route.put("/realms/{realm}/roles/{role-name}", realm_roles::update);
+            route.delete("/realms/{realm}/roles/{role-name}", realm_roles::destroy);
+            route.get("/realms/{realm}/roles-by-id/{role-id}", roles_by_id::show);
+            route.get(
+                "/realms/{realm}/roles-by-id/{role-id}/composites",
+                role_composites_by_id::index,
+            );
+            route.post(
+                "/realms/{realm}/roles-by-id/{role-id}/composites",
+                role_composites_by_id::store,
+            );
+            route.delete(
+                "/realms/{realm}/roles-by-id/{role-id}/composites",
+                role_composites_by_id::destroy,
+            );
+            route.get(
+                "/realms/{realm}/roles-by-id/{role-id}/composites/realm",
+                role_composites_by_id::realm,
+            );
+            route.get(
+                "/realms/{realm}/roles-by-id/{role-id}/composites/clients/{client-uuid}",
+                role_composites_by_id::clients,
+            );
+            route.put("/realms/{realm}/roles-by-id/{role-id}", roles_by_id::update);
+            route.delete("/realms/{realm}/roles-by-id/{role-id}", roles_by_id::destroy);
             route.get("/realms/{realm}/clients", clients::index);
             route.post("/realms/{realm}/clients", clients::store);
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites",
+                client_role_composites::index,
+            );
+            route.post(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites",
+                client_role_composites::store,
+            );
+            route.delete(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites",
+                client_role_composites::destroy,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites/realm",
+                client_role_composites::realm,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites/clients/{target-client-uuid}",
+                client_role_composites::clients,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/users",
+                client_role_holders::users,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/groups",
+                client_role_holders::groups,
+            );
+            route.get("/realms/{realm}/clients/{client-uuid}/roles", client_roles::index);
+            route.post("/realms/{realm}/clients/{client-uuid}/roles", client_roles::store);
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}",
+                client_roles::show,
+            );
+            route.put(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}",
+                client_roles::update,
+            );
+            route.delete(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}",
+                client_roles::destroy,
+            );
             route.get("/realms/{realm}/clients/{client-uuid}", clients::show);
             route.put("/realms/{realm}/clients/{client-uuid}", clients::update);
             route.delete("/realms/{realm}/clients/{client-uuid}", clients::destroy);

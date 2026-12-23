@@ -113,6 +113,19 @@ async fn foreign_keys() -> laravel::Result<Vec<ForeignKey>> {
     })
 }
 
+/// Holds the realm's row lock until the surrounding transaction ends, so group and role writes of one realm run one at a time.
+/// Without it, two moves can each pass the cycle check and together make a cycle, and a child can land under a parent
+/// that a concurrent delete is removing. False when the realm is already gone.
+pub async fn lock_realm(realm_id: &str) -> laravel::Result<bool> {
+    let found: Option<String> = db::table("realm")
+        .filter(col("id").eq(realm_id))
+        .lock_for_update()
+        .value("id")
+        .await?;
+
+    Ok(found.is_some())
+}
+
 /// Columns that point at another table in Keycloak's model but carry no foreign key in the schema.
 const LOGICAL_REFERENCES: &[(&str, &str, &str, &str)] = &[
     (
@@ -140,6 +153,12 @@ const LOGICAL_REFERENCES: &[(&str, &str, &str, &str)] = &[
     ("client_scope_client", "scope_id", "client_scope", "id"),
     ("fed_user_consent_cl_scope", "user_consent_id", "fed_user_consent", "id"),
     ("resource_server", "id", "client", "id"),
+    ("user_role_mapping", "role_id", "keycloak_role", "id"),
+    ("group_role_mapping", "role_id", "keycloak_role", "id"),
+    ("fed_user_role_mapping", "role_id", "keycloak_role", "id"),
+    ("scope_mapping", "role_id", "keycloak_role", "id"),
+    ("client_scope_role_mapping", "role_id", "keycloak_role", "id"),
+    ("client_session_role", "role_id", "keycloak_role", "id"),
 ];
 
 async fn tables_with_realm_id() -> laravel::Result<Vec<String>> {
@@ -257,6 +276,7 @@ pub async fn remove_session(realm_id: &str, session_id: &str, offline: bool) -> 
 
 pub async fn delete_realm(realm_id: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
+        lock_realm(realm_id).await?;
         purge_sessions(realm_id).await?;
 
         for table in tables_with_realm_id().await? {

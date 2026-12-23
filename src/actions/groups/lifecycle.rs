@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use super::lookup::group_in_realm;
 use super::representation::{name_of, present, scalar_text};
 use super::tree::{MAX_DEPTH, TOP_LEVEL, Tree};
-use crate::actions::realms::lifecycle::purge;
+use crate::actions::realms::lifecycle::{lock_realm, purge};
 use crate::models::{KeycloakGroup, Realm};
 
 pub enum GroupOutcome {
@@ -17,19 +17,6 @@ pub enum GroupOutcome {
     TooDeep,
 }
 
-/// Holds the realm's row lock until the surrounding transaction ends, so group writes of one realm run one at a time.
-/// Without it, two moves can each pass the cycle check and together make a cycle, and a child can land under a parent
-/// that a concurrent delete is removing.
-async fn lock_realm(realm_id: &str) -> laravel::Result<()> {
-    let _: Option<String> = db::table("realm")
-        .filter(col("id").eq(realm_id))
-        .lock_for_update()
-        .value("id")
-        .await?;
-
-    Ok(())
-}
-
 /// Creates a group under `parent` (top level when `None`), or moves the group the body names by `id` there.
 pub async fn create_group(
     realm: &Realm,
@@ -37,7 +24,9 @@ pub async fn create_group(
     body: &Map<String, Value>,
 ) -> laravel::Result<GroupOutcome> {
     let saved = db::transaction(async |_| {
-        lock_realm(&realm.id).await?;
+        if !lock_realm(&realm.id).await? {
+            return Ok(GroupOutcome::NotFound);
+        }
 
         let parent_id = match parent {
             Some(parent) => match group_in_realm(&realm.id, &parent.id).await? {
@@ -163,7 +152,9 @@ pub async fn replace_attributes(group_id: &str, attributes: &Map<String, Value>)
 /// Renames the group and replaces its attributes, for the keys the body carries. The parent never changes.
 pub async fn update_group(realm_id: &str, group_id: &str, body: &Map<String, Value>) -> laravel::Result<GroupOutcome> {
     let saved = db::transaction(async |_| {
-        lock_realm(realm_id).await?;
+        if !lock_realm(realm_id).await? {
+            return Ok(GroupOutcome::NotFound);
+        }
 
         let Some(group) = group_in_realm(realm_id, group_id).await? else {
             return Ok(GroupOutcome::NotFound);
@@ -199,7 +190,9 @@ pub async fn update_group(realm_id: &str, group_id: &str, body: &Map<String, Val
 /// self-references, so each group goes on its own, deepest first. False when the group is already gone.
 pub async fn delete_group(realm_id: &str, group_id: &str) -> laravel::Result<bool> {
     db::transaction(async |_| {
-        lock_realm(realm_id).await?;
+        if !lock_realm(realm_id).await? {
+            return Ok(false);
+        }
 
         if group_in_realm(realm_id, group_id).await?.is_none() {
             return Ok(false);
