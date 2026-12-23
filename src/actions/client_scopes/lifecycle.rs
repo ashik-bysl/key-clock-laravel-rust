@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use super::lookup::scope_in_realm;
 use super::representation::{name_of, present, scalar_text};
-use crate::actions::realms::lifecycle::lock_realm;
+use crate::actions::realms::lifecycle::{lock_realm, purge};
 use crate::models::{ClientScope, Realm};
 
 pub enum ScopeOutcome {
@@ -106,6 +106,23 @@ pub async fn update_scope(realm: &Realm, scope_id: &str, body: &Map<String, Valu
         Err(error) if db::is_unique_violation(&error) => Ok(ScopeOutcome::NameUsed),
         other => other,
     }
+}
+
+pub async fn delete_scope(realm_id: &str, scope_id: &str) -> laravel::Result<bool> {
+    db::transaction(async |_| {
+        if !lock_realm(realm_id).await? {
+            return Ok(false);
+        }
+
+        if scope_in_realm(realm_id, scope_id).await?.is_none() {
+            return Ok(false);
+        }
+
+        purge("client_scope", "id", scope_id).await?;
+
+        Ok(true)
+    })
+    .await
 }
 
 pub async fn name_taken(realm_id: &str, name: &str, own_id: Option<&str>) -> laravel::Result<bool> {

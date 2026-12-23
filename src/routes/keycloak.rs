@@ -184,6 +184,10 @@ pub fn routes(route: &mut Router) {
             route.post("/realms/{realm}/client-scopes", client_scopes::store);
             route.get("/realms/{realm}/client-scopes/{client-scope-id}", client_scopes::show);
             route.put("/realms/{realm}/client-scopes/{client-scope-id}", client_scopes::update);
+            route.delete(
+                "/realms/{realm}/client-scopes/{client-scope-id}",
+                client_scopes::destroy,
+            );
             route.get("/realms/{realm}/client-templates", client_scopes::index);
             route.post("/realms/{realm}/client-templates", client_scopes::store);
             route.get(
@@ -193,6 +197,10 @@ pub fn routes(route: &mut Router) {
             route.put(
                 "/realms/{realm}/client-templates/{client-scope-id}",
                 client_scopes::update,
+            );
+            route.delete(
+                "/realms/{realm}/client-templates/{client-scope-id}",
+                client_scopes::destroy,
             );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);

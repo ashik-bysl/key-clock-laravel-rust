@@ -1,7 +1,7 @@
 use laravel::http::NoContent;
 use laravel::prelude::*;
 
-use crate::actions::client_scopes::lifecycle::{ScopeOutcome, create_scope, update_scope};
+use crate::actions::client_scopes::lifecycle::{ScopeOutcome, create_scope, delete_scope, update_scope};
 use crate::actions::client_scopes::lookup::scope_in_realm;
 use crate::actions::client_scopes::representation::{name_of, scope_json, scopes_json, validate};
 use crate::actions::realms::lifecycle::realm_by_name;
@@ -97,4 +97,16 @@ pub async fn update(
         ScopeOutcome::NameUsed => Ok(admin_error(409, "Client scope already exists.")),
         ScopeOutcome::NotFound => Ok(admin_error(404, "Client scope not found.")),
     }
+}
+
+pub async fn destroy(Params((realm_name, scope_id)): Params<(String, String)>) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    if !delete_scope(&realm.id, &scope_id).await? {
+        return Ok(admin_error(404, "Client scope not found."));
+    }
+
+    Ok(NoContent.into_response())
 }

@@ -1,6 +1,6 @@
 use app::actions::auth::seed::seed_admin;
 use app::models::{ClientScope, Realm};
-use laravel::db::{self, values};
+use laravel::db::{self, col, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -567,6 +567,121 @@ async fn invalid_scopes_are_400_on_update(app: Application) -> laravel::Result<(
         .json();
     assert_eq!(body["name"], "profile");
     assert_eq!(body["attributes"], json!({"a": "1"}));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_deletes_a_client_scope(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    scope_row(&acme, "s1", "profile").await?;
+    scope_row(&acme, "s2", "email").await?;
+    scope_row(&acme, "s3", "roles").await?;
+
+    app.delete("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .assert_status(204);
+    app.get("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .assert_status(404);
+    let again = app.delete("/admin/realms/acme/client-scopes/s1").token(&token).await;
+    again.assert_status(404);
+    assert_eq!(again.json()["errorMessage"], "Client scope not found.");
+
+    app.delete("/admin/realms/acme/client-templates/s2")
+        .token(&token)
+        .await
+        .assert_status(204);
+    app.get("/admin/realms/acme/client-scopes/s2")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    let no_realm = app.delete("/admin/realms/missing/client-scopes/s3").token(&token).await;
+    no_realm.assert_status(404);
+    assert_eq!(no_realm.json()["errorMessage"], "Realm not found.");
+    app.delete("/admin/realms/acme/client-scopes/s3")
+        .await
+        .assert_status(401);
+
+    assert_eq!(scope_names("realm-acme").await?, ["roles"]);
+
+    Ok(())
+}
+
+async fn rows_of(table: &str, column: &str, scope: &str) -> laravel::Result<u64> {
+    db::table(table).filter(col(column).eq(scope)).count().await
+}
+
+const SCOPE_TABLES: [(&str, &str); 8] = [
+    ("client_scope", "id"),
+    ("client_scope_attributes", "scope_id"),
+    ("protocol_mapper", "client_scope_id"),
+    ("client_scope_role_mapping", "scope_id"),
+    ("client_scope_client", "scope_id"),
+    ("default_client_scope", "scope_id"),
+    ("user_consent_client_scope", "scope_id"),
+    ("fed_user_consent_cl_scope", "scope_id"),
+];
+
+async fn scope_with_rows(realm: &Realm, id: &str, name: &str) -> laravel::Result<()> {
+    scope_row(realm, id, name).await?;
+    scope_attribute(id, "a", "1").await?;
+    mapper(id, &format!("{id}-m"), "mapper").await?;
+    db::table("protocol_mapper_config")
+        .insert(values! { protocol_mapper_id: format!("{id}-m"), name: "k", value: "v" })
+        .await?;
+    db::table("client_scope_role_mapping")
+        .insert(values! { scope_id: id, role_id: "r1" })
+        .await?;
+    db::table("client_scope_client")
+        .insert(values! { client_id: "c1", scope_id: id, default_scope: true })
+        .await?;
+    db::table("default_client_scope")
+        .insert(values! { realm_id: realm.id.clone(), scope_id: id, default_scope: true })
+        .await?;
+    db::table("user_consent_client_scope")
+        .insert(values! { user_consent_id: "uc1", scope_id: id })
+        .await?;
+    db::table("fed_user_consent_cl_scope")
+        .insert(values! { user_consent_id: "fc1", scope_id: id })
+        .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_scope_removes_its_rows(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    db::query!("SET CONSTRAINTS ALL DEFERRED").statement().await?;
+    scope_with_rows(&acme, "s1", "profile").await?;
+    scope_with_rows(&acme, "s2", "email").await?;
+
+    for (table, column) in SCOPE_TABLES {
+        assert_eq!(rows_of(table, column, "s1").await?, 1, "{table} before");
+    }
+
+    app.delete("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    for (table, column) in SCOPE_TABLES {
+        assert_eq!(rows_of(table, column, "s1").await?, 0, "{table} of the deleted scope");
+        assert_eq!(rows_of(table, column, "s2").await?, 1, "{table} of the other scope");
+    }
+    assert_eq!(
+        rows_of("protocol_mapper_config", "protocol_mapper_id", "s1-m").await?,
+        0
+    );
+    assert_eq!(
+        rows_of("protocol_mapper_config", "protocol_mapper_id", "s2-m").await?,
+        1
+    );
 
     Ok(())
 }
