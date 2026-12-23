@@ -181,8 +181,10 @@ pub fn routes(route: &mut Router) {
                 group_client_role_mappings::composite,
             );
             route.get("/realms/{realm}/client-scopes", client_scopes::index);
+            route.post("/realms/{realm}/client-scopes", client_scopes::store);
             route.get("/realms/{realm}/client-scopes/{client-scope-id}", client_scopes::show);
             route.get("/realms/{realm}/client-templates", client_scopes::index);
+            route.post("/realms/{realm}/client-templates", client_scopes::store);
             route.get(
                 "/realms/{realm}/client-templates/{client-scope-id}",
                 client_scopes::show,
