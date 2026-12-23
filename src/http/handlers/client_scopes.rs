@@ -1,6 +1,7 @@
+use laravel::http::NoContent;
 use laravel::prelude::*;
 
-use crate::actions::client_scopes::lifecycle::{ScopeOutcome, create_scope};
+use crate::actions::client_scopes::lifecycle::{ScopeOutcome, create_scope, update_scope};
 use crate::actions::client_scopes::lookup::scope_in_realm;
 use crate::actions::client_scopes::representation::{name_of, scope_json, scopes_json, validate};
 use crate::actions::realms::lifecycle::realm_by_name;
@@ -66,5 +67,34 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
         )),
         ScopeOutcome::NameUsed => Ok(admin_error(409, "Client scope already exists.")),
         ScopeOutcome::NotFound => Ok(admin_error(404, "Realm not found.")),
+    }
+}
+
+pub async fn update(
+    Params((realm_name, scope_id)): Params<(String, String)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    if scope_in_realm(&realm.id, &scope_id).await?.is_none() {
+        return Ok(admin_error(404, "Client scope not found."));
+    }
+
+    let Some(body) = raw_json(&request) else {
+        return Ok(admin_error(400, "The body must be valid JSON."));
+    };
+
+    if let Err(message) = validate(&body) {
+        return Ok(admin_error(400, &message));
+    }
+
+    let body = body.as_object().expect("validated as an object");
+
+    match update_scope(&realm, &scope_id, body).await? {
+        ScopeOutcome::Saved(_) => Ok(NoContent.into_response()),
+        ScopeOutcome::NameUsed => Ok(admin_error(409, "Client scope already exists.")),
+        ScopeOutcome::NotFound => Ok(admin_error(404, "Client scope not found.")),
     }
 }

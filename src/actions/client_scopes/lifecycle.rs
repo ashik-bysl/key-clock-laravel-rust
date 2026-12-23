@@ -2,6 +2,7 @@ use laravel::db::{self, col, values};
 use laravel::model::create;
 use serde_json::{Map, Value};
 
+use super::lookup::scope_in_realm;
 use super::representation::{name_of, present, scalar_text};
 use crate::actions::realms::lifecycle::lock_realm;
 use crate::models::{ClientScope, Realm};
@@ -55,6 +56,49 @@ pub async fn create_scope(realm: &Realm, body: &Map<String, Value>) -> laravel::
         }
 
         Ok(ScopeOutcome::Saved(id))
+    })
+    .await;
+
+    match saved {
+        Err(error) if db::is_unique_violation(&error) => Ok(ScopeOutcome::NameUsed),
+        other => other,
+    }
+}
+
+pub async fn update_scope(realm: &Realm, scope_id: &str, body: &Map<String, Value>) -> laravel::Result<ScopeOutcome> {
+    let saved = db::transaction(async |_| {
+        if !lock_realm(&realm.id).await? {
+            return Ok(ScopeOutcome::NotFound);
+        }
+
+        if scope_in_realm(&realm.id, scope_id).await?.is_none() {
+            return Ok(ScopeOutcome::NotFound);
+        }
+
+        let row = || db::table("client_scope").filter(col("id").eq(scope_id));
+
+        if let Some(name) = name_of(body) {
+            if name_taken(&realm.id, &name, Some(scope_id)).await? {
+                return Ok(ScopeOutcome::NameUsed);
+            }
+
+            row().update(values! { name: name }).await?;
+        }
+
+        if let Some(protocol) = present(body, "protocol").and_then(Value::as_str) {
+            row().update(values! { protocol: protocol }).await?;
+        }
+
+        if let Some(text) = present(body, "description").and_then(Value::as_str) {
+            let value = Some(text.to_string()).filter(|text| !text.is_empty());
+            row().update(values! { description: value }).await?;
+        }
+
+        if let Some(Value::Object(attributes)) = present(body, "attributes") {
+            replace_attributes(scope_id, attributes).await?;
+        }
+
+        Ok(ScopeOutcome::Saved(scope_id.to_string()))
     })
     .await;
 

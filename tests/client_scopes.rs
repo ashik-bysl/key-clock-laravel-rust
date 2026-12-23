@@ -361,3 +361,212 @@ async fn invalid_scopes_are_400(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_admin_updates_a_client_scope(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    scope_row(&acme, "s1", "profile").await?;
+
+    app.put("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .json(json!({"name": " renamed ", "description": "About me", "protocol": "saml", "id": "ignored"}))
+        .await
+        .assert_status(204);
+
+    let shown = app.get("/admin/realms/acme/client-scopes/s1").token(&token).await;
+    shown.assert_status(200);
+    let body = shown.json();
+    assert_eq!(body["id"], "s1");
+    assert_eq!(body["name"], "renamed");
+    assert_eq!(body["description"], "About me");
+    assert_eq!(body["protocol"], "saml");
+
+    app.put("/admin/realms/acme/client-templates/s1")
+        .token(&token)
+        .json(json!({"protocol": "openid-connect"}))
+        .await
+        .assert_status(204);
+    let body = app
+        .get("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(body["name"], "renamed");
+    assert_eq!(body["description"], "About me");
+    assert_eq!(body["protocol"], "openid-connect");
+
+    app.put("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .json(json!({"description": ""}))
+        .await
+        .assert_status(204);
+    let body = app
+        .get("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .json();
+    assert!(body.get("description").is_none());
+
+    app.put("/admin/realms/acme/client-scopes/missing")
+        .token(&token)
+        .json(json!({"name": "x"}))
+        .await
+        .assert_status(404);
+    let unknown = app
+        .put("/admin/realms/acme/client-scopes/missing")
+        .token(&token)
+        .json(json!({"name": "x"}))
+        .await;
+    assert_eq!(unknown.json()["errorMessage"], "Client scope not found.");
+    let no_realm = app
+        .put("/admin/realms/missing/client-scopes/s1")
+        .token(&token)
+        .json(json!({"name": "x"}))
+        .await;
+    no_realm.assert_status(404);
+    assert_eq!(no_realm.json()["errorMessage"], "Realm not found.");
+
+    app.put("/admin/realms/acme/client-scopes/s1")
+        .json(json!({"name": "x"}))
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn attributes_are_replaced_as_a_whole(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    scope_row(&acme, "s1", "profile").await?;
+    scope_attribute("s1", "a", "1").await?;
+    scope_attribute("s1", "b", "2").await?;
+
+    app.put("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .json(json!({"name": "profile"}))
+        .await
+        .assert_status(204);
+    let body = app
+        .get("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(body["attributes"], json!({"a": "1", "b": "2"}));
+
+    app.put("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .json(json!({"attributes": {"c": 3, "d": true}}))
+        .await
+        .assert_status(204);
+    let body = app
+        .get("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(body["attributes"], json!({"c": "3", "d": "true"}));
+
+    app.put("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .json(json!({"attributes": {}}))
+        .await
+        .assert_status(204);
+    let body = app
+        .get("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(body["attributes"], json!({}));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn names_are_unique_per_realm_on_rename(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    scope_row(&acme, "s1", "profile").await?;
+    scope_row(&acme, "s2", "email").await?;
+    scope_row(&other, "s3", "roles").await?;
+
+    let taken = app
+        .put("/admin/realms/acme/client-scopes/s2")
+        .token(&token)
+        .json(json!({"name": " profile "}))
+        .await;
+    taken.assert_status(409);
+    assert_eq!(taken.json()["errorMessage"], "Client scope already exists.");
+
+    for name in ["email", "roles", "Profile"] {
+        app.put("/admin/realms/acme/client-scopes/s2")
+            .token(&token)
+            .json(json!({"name": name}))
+            .await
+            .assert_status(204);
+    }
+
+    assert_eq!(scope_names("realm-acme").await?.len(), 2);
+    app.put("/admin/realms/acme/client-scopes/s3")
+        .token(&token)
+        .json(json!({"name": "x"}))
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_scopes_are_400_on_update(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    scope_row(&acme, "s1", "profile").await?;
+    scope_attribute("s1", "a", "1").await?;
+    let long = "x".repeat(256);
+    let many: serde_json::Map<String, serde_json::Value> = (0..201).map(|n| (format!("a{n}"), json!("v"))).collect();
+
+    for body in [
+        json!([]),
+        json!("scope"),
+        json!({"name": ""}),
+        json!({"name": "   "}),
+        json!({"name": 5}),
+        json!({"name": long}),
+        json!({"name": "bad\u{0}name"}),
+        json!({"protocol": "ldap"}),
+        json!({"protocol": 5}),
+        json!({"description": long}),
+        json!({"description": 5}),
+        json!({"description": "a\u{0}"}),
+        json!({"attributes": []}),
+        json!({"attributes": {"": "v"}}),
+        json!({"attributes": {"a": null}}),
+        json!({"attributes": {"a": {"x": 1}}}),
+        json!({"attributes": {"a": "x".repeat(2049)}}),
+        json!({"attributes": many}),
+    ] {
+        let response = app
+            .put("/admin/realms/acme/client-scopes/s1")
+            .token(&token)
+            .json(body.clone())
+            .await;
+        assert_eq!(response.status(), 400, "{body}");
+    }
+
+    app.put("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .body("{")
+        .await
+        .assert_status(400);
+
+    let body = app
+        .get("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(body["name"], "profile");
+    assert_eq!(body["attributes"], json!({"a": "1"}));
+
+    Ok(())
+}
