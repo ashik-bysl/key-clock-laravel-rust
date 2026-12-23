@@ -779,3 +779,23 @@ async fn unknown_clients_are_404(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_multipart_delete_is_rejected_not_treated_as_empty(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    user_row(&acme, "u1", "jo").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    map_to_user("u1", "r1").await?;
+    let form = "--XX\r\nContent-Disposition: form-data; name=\"id\"\r\n\r\nr1\r\n--XX--\r\n";
+
+    app.delete(REALM_PATH)
+        .token(&token)
+        .header("Content-Type", "multipart/form-data; boundary=XX")
+        .body(form)
+        .await
+        .assert_status(400);
+    assert_eq!(mapping_count("u1").await?, 1);
+
+    Ok(())
+}

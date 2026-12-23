@@ -99,13 +99,20 @@ pub async fn destroy(
 
 /// `None` when the request carries no content at all, which means "every mapping".
 pub fn delete_body(request: &Request) -> Result<Option<serde_json::Value>, Response> {
-    if request.content().is_none_or(|bytes| bytes.is_empty()) {
-        return Ok(None);
-    }
+    let invalid = || admin_error(400, "The body must be a JSON array of roles.");
 
-    raw_json(request)
-        .map(Some)
-        .ok_or_else(|| admin_error(400, "The body must be a JSON array of roles."))
+    match request.content() {
+        Some(bytes) if !bytes.is_empty() => raw_json(request).map(Some).ok_or_else(invalid),
+        Some(_) => Ok(None),
+        // A multipart body is also `None`; it must not read as "no body".
+        None if request
+            .header("content-type")
+            .is_some_and(|kind| kind.starts_with("multipart/")) =>
+        {
+            Err(invalid())
+        }
+        None => Ok(None),
+    }
 }
 
 pub fn outcome_response(outcome: MappingOutcome) -> Response {
