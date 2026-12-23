@@ -36,7 +36,7 @@ pub async fn children(role_id: &str) -> laravel::Result<Vec<KeycloakRole>> {
     Ok(roles)
 }
 
-async fn child_ids(parents: &[String]) -> laravel::Result<Vec<String>> {
+pub async fn child_ids(parents: &[String]) -> laravel::Result<Vec<String>> {
     let mut found = Vec::new();
 
     for chunk in parents.chunks(1000) {

@@ -172,7 +172,7 @@ pub async fn destroy(Params((realm_name, user_id)): Params<(String, String)>) ->
         return Ok(admin_error(404, "User not found."));
     };
 
-    delete_user(&user.id).await?;
+    delete_user(&realm.id, &user.id).await?;
 
     Ok(NoContent.into_response())
 }
