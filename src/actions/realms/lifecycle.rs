@@ -151,6 +151,12 @@ const LOGICAL_REFERENCES: &[(&str, &str, &str, &str)] = &[
     ("fed_user_group_membership", "group_id", "keycloak_group", "id"),
     ("realm_default_groups", "group_id", "keycloak_group", "id"),
     ("client_scope_client", "scope_id", "client_scope", "id"),
+    (
+        "client_session_prot_mapper",
+        "protocol_mapper_id",
+        "protocol_mapper",
+        "id",
+    ),
     ("default_client_scope", "scope_id", "client_scope", "id"),
     ("user_consent_client_scope", "scope_id", "client_scope", "id"),
     ("fed_user_consent_cl_scope", "scope_id", "client_scope", "id"),

@@ -264,6 +264,30 @@ pub fn routes(route: &mut Router) {
                 "/realms/{realm}/client-templates/{client-scope-id}/protocol-mappers/add-models",
                 scope_protocol_mapper_batches::store,
             );
+            route.put(
+                "/realms/{realm}/clients/{client-uuid}/protocol-mappers/models/{id}",
+                client_protocol_mappers::update,
+            );
+            route.delete(
+                "/realms/{realm}/clients/{client-uuid}/protocol-mappers/models/{id}",
+                client_protocol_mappers::destroy,
+            );
+            route.put(
+                "/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}",
+                scope_protocol_mappers::update,
+            );
+            route.delete(
+                "/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}",
+                scope_protocol_mappers::destroy,
+            );
+            route.put(
+                "/realms/{realm}/client-templates/{client-scope-id}/protocol-mappers/models/{id}",
+                scope_protocol_mappers::update,
+            );
+            route.delete(
+                "/realms/{realm}/client-templates/{client-scope-id}/protocol-mappers/models/{id}",
+                scope_protocol_mappers::destroy,
+            );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);
             route.delete("/realms/{realm}/users/{user-id}", users::destroy);

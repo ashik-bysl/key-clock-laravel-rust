@@ -1,6 +1,7 @@
+use laravel::http::NoContent;
 use laravel::prelude::*;
 
-use crate::actions::protocol_mappers::lifecycle::{MapperOutcome, create_mapper};
+use crate::actions::protocol_mappers::lifecycle::{MapperOutcome, create_mapper, delete_mapper, update_mapper};
 use crate::actions::protocol_mappers::owner::{OwnerKind, scope_owner};
 use crate::actions::protocol_mappers::representation::{
     location, mapper_in_owner, mapper_json, mappers_json, mappers_of, missing_field, validate,
@@ -73,4 +74,55 @@ pub async fn store(
         MapperOutcome::NameUsed => Ok(admin_error(409, "Protocol mapper exists with same name.")),
         MapperOutcome::NotFound => Ok(admin_error(404, OwnerKind::Scope.missing())),
     }
+}
+
+pub async fn update(
+    Params((realm_name, scope_id, mapper_id)): Params<(String, String, String)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(owner) = scope_owner(&realm.id, &scope_id).await? else {
+        return Ok(admin_error(404, OwnerKind::Scope.missing()));
+    };
+
+    if mapper_in_owner(&owner, &mapper_id).await?.is_none() {
+        return Ok(admin_error(404, "Protocol mapper not found."));
+    }
+
+    let Some(body) = raw_json(&request) else {
+        return Ok(admin_error(400, "The body must be valid JSON."));
+    };
+
+    if let Err(message) = validate(&body, &owner) {
+        return Ok(admin_error(400, &message));
+    }
+
+    let body = body.as_object().expect("validated as an object");
+
+    match update_mapper(&realm.id, &owner, &mapper_id, body).await? {
+        MapperOutcome::Saved(_) => Ok(NoContent.into_response()),
+        MapperOutcome::NameUsed => Ok(admin_error(409, "Protocol mapper exists with same name.")),
+        MapperOutcome::NotFound => Ok(admin_error(404, "Protocol mapper not found.")),
+    }
+}
+
+pub async fn destroy(
+    Params((realm_name, scope_id, mapper_id)): Params<(String, String, String)>,
+) -> laravel::Result<Response> {
+    let Some(realm) = realm_by_name(&realm_name).await? else {
+        return Ok(admin_error(404, "Realm not found."));
+    };
+
+    let Some(owner) = scope_owner(&realm.id, &scope_id).await? else {
+        return Ok(admin_error(404, OwnerKind::Scope.missing()));
+    };
+
+    if !delete_mapper(&realm.id, &owner, &mapper_id).await? {
+        return Ok(admin_error(404, "Protocol mapper not found."));
+    }
+
+    Ok(NoContent.into_response())
 }

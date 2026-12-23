@@ -3,8 +3,9 @@ use laravel::model::create;
 use serde_json::{Map, Value};
 
 use super::owner::{Owner, OwnerKind, find_owner};
+use super::representation::mapper_in_owner;
 use super::representation::{name_of, present, scalar_text};
-use crate::actions::realms::lifecycle::lock_realm;
+use crate::actions::realms::lifecycle::{lock_realm, purge};
 use crate::models::ProtocolMapper;
 
 pub enum MapperOutcome {
@@ -84,6 +85,72 @@ async fn insert_mapper(owner: &Owner, name: &str, body: &Map<String, Value>) -> 
     }
 
     Ok(id)
+}
+
+pub async fn update_mapper(
+    realm_id: &str,
+    owner: &Owner,
+    mapper_id: &str,
+    body: &Map<String, Value>,
+) -> laravel::Result<MapperOutcome> {
+    db::transaction(async |_| {
+        if !lock_realm(realm_id).await? || find_owner(realm_id, owner.kind, &owner.id).await?.is_none() {
+            return Ok(MapperOutcome::NotFound);
+        }
+
+        if mapper_in_owner(owner, mapper_id).await?.is_none() {
+            return Ok(MapperOutcome::NotFound);
+        }
+
+        let row = || db::table("protocol_mapper").filter(col("id").eq(mapper_id));
+
+        if let Some(name) = name_of(body) {
+            let taken = db::table("protocol_mapper")
+                .filter(col(owner.kind.column()).eq(owner.id.as_str()))
+                .filter(col("name").eq(name.as_str()))
+                .filter(col("id").ne(mapper_id))
+                .exists()
+                .await?;
+
+            if taken {
+                return Ok(MapperOutcome::NameUsed);
+            }
+
+            row().update(values! { name: name }).await?;
+        }
+
+        if let Some(kind) = present(body, "protocolMapper").and_then(Value::as_str) {
+            row().update(values! { protocol_mapper_name: kind }).await?;
+        }
+
+        if let Some(protocol) = present(body, "protocol").and_then(Value::as_str) {
+            row().update(values! { protocol: protocol }).await?;
+        }
+
+        if let Some(Value::Object(config)) = present(body, "config") {
+            replace_config(mapper_id, config).await?;
+        }
+
+        Ok(MapperOutcome::Saved(mapper_id.to_string()))
+    })
+    .await
+}
+
+pub async fn delete_mapper(realm_id: &str, owner: &Owner, mapper_id: &str) -> laravel::Result<bool> {
+    db::transaction(async |_| {
+        if !lock_realm(realm_id).await? || find_owner(realm_id, owner.kind, &owner.id).await?.is_none() {
+            return Ok(false);
+        }
+
+        if mapper_in_owner(owner, mapper_id).await?.is_none() {
+            return Ok(false);
+        }
+
+        purge("protocol_mapper", "id", mapper_id).await?;
+
+        Ok(true)
+    })
+    .await
 }
 
 /// Replaces the whole config map of a mapper.

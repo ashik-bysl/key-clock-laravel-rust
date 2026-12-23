@@ -715,3 +715,322 @@ async fn creating_a_mapper_needs_a_token_and_a_known_owner(app: Application) -> 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_admin_updates_a_protocol_mapper(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", "saml").await?;
+    mapper("client_id", "c1", "m1", "alpha", "openid-connect").await?;
+    mapper("client_scope_id", "s1", "m2", "beta", "saml").await?;
+    config("m1", "claim.name", "email").await?;
+
+    app.put("/admin/realms/acme/clients/c1/protocol-mappers/models/m1")
+        .token(&token)
+        .json(json!({"name": " renamed ", "protocolMapper": "oidc-hardcoded-claim-mapper", "protocol": "openid-connect", "id": "ignored"}))
+        .await
+        .assert_status(204);
+    let body = app
+        .get("/admin/realms/acme/clients/c1/protocol-mappers/models/m1")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(body["id"], "m1");
+    assert_eq!(body["name"], "renamed");
+    assert_eq!(body["protocolMapper"], "oidc-hardcoded-claim-mapper");
+    assert_eq!(body["config"], json!({"claim.name": "email"}));
+
+    for (family, name) in [("client-scopes", "from scope"), ("client-templates", "from alias")] {
+        app.put(format!("/admin/realms/acme/{family}/s1/protocol-mappers/models/m2"))
+            .token(&token)
+            .json(json!({"name": name}))
+            .await
+            .assert_status(204);
+        let body = app
+            .get(format!("/admin/realms/acme/{family}/s1/protocol-mappers/models/m2"))
+            .token(&token)
+            .await
+            .json();
+        assert_eq!(body["name"], name);
+        assert_eq!(body["protocol"], "saml");
+    }
+
+    app.put("/admin/realms/acme/clients/c1/protocol-mappers/models/m1")
+        .token(&token)
+        .json(json!({}))
+        .await
+        .assert_status(204);
+    app.put("/admin/realms/acme/clients/c1/protocol-mappers/models/m1")
+        .json(json!({"name": "x"}))
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn config_is_replaced_as_a_whole(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    mapper("client_id", "c1", "m1", "alpha", "openid-connect").await?;
+    config("m1", "a", "1").await?;
+    config("m1", "b", "2").await?;
+    let path = "/admin/realms/acme/clients/c1/protocol-mappers/models/m1";
+
+    app.put(path)
+        .token(&token)
+        .json(json!({"name": "alpha"}))
+        .await
+        .assert_status(204);
+    assert_eq!(
+        app.get(path).token(&token).await.json()["config"],
+        json!({"a": "1", "b": "2"})
+    );
+
+    app.put(path)
+        .token(&token)
+        .json(json!({"config": {"c": 3, "d": true}}))
+        .await
+        .assert_status(204);
+    assert_eq!(
+        app.get(path).token(&token).await.json()["config"],
+        json!({"c": "3", "d": "true"})
+    );
+
+    app.put(path)
+        .token(&token)
+        .json(json!({"config": {}}))
+        .await
+        .assert_status(204);
+    assert_eq!(app.get(path).token(&token).await.json()["config"], json!({}));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn names_are_unique_per_owner_on_rename(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&acme, "c2", Some("openid-connect")).await?;
+    mapper("client_id", "c1", "m1", "alpha", "openid-connect").await?;
+    mapper("client_id", "c1", "m2", "beta", "openid-connect").await?;
+    mapper("client_id", "c2", "m3", "gamma", "openid-connect").await?;
+    let path = "/admin/realms/acme/clients/c1/protocol-mappers/models/m2";
+
+    let taken = app.put(path).token(&token).json(json!({"name": " alpha "})).await;
+    taken.assert_status(409);
+    assert_eq!(taken.json()["errorMessage"], "Protocol mapper exists with same name.");
+
+    for name in ["beta", "gamma", "Alpha"] {
+        app.put(path)
+            .token(&token)
+            .json(json!({"name": name}))
+            .await
+            .assert_status(204);
+    }
+
+    let list = app
+        .get("/admin/realms/acme/clients/c1/protocol-mappers/models")
+        .token(&token)
+        .await
+        .json();
+    let mut found = names(&list);
+    found.sort();
+    assert_eq!(found, ["Alpha", "alpha"]);
+    assert_eq!(list.as_array().expect("a list").len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_mapper_of_another_owner_cannot_be_changed(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&acme, "c2", Some("openid-connect")).await?;
+    client_row(&other, "c9", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", "openid-connect").await?;
+    mapper("client_id", "c2", "m1", "alpha", "openid-connect").await?;
+    mapper("client_scope_id", "s1", "m2", "beta", "openid-connect").await?;
+    mapper("client_id", "c9", "m9", "outsider", "openid-connect").await?;
+    let long = "x".repeat(4000);
+
+    for path in [
+        "/admin/realms/acme/clients/c1/protocol-mappers/models/m1".to_string(),
+        "/admin/realms/acme/clients/c1/protocol-mappers/models/m2".to_string(),
+        "/admin/realms/acme/clients/c2/protocol-mappers/models/m2".to_string(),
+        "/admin/realms/acme/clients/c2/protocol-mappers/models/m9".to_string(),
+        "/admin/realms/acme/client-scopes/s1/protocol-mappers/models/m1".to_string(),
+        "/admin/realms/acme/client-templates/s1/protocol-mappers/models/m1".to_string(),
+        "/admin/realms/acme/client-scopes/s1/protocol-mappers/models/missing".to_string(),
+        "/admin/realms/acme/client-scopes/s1/protocol-mappers/models/%00".to_string(),
+        format!("/admin/realms/acme/clients/c1/protocol-mappers/models/{long}"),
+    ] {
+        let put = app
+            .put(path.clone())
+            .token(&token)
+            .json(json!({"name": "changed"}))
+            .await;
+        put.assert_status(404);
+        assert_eq!(put.json()["errorMessage"], "Protocol mapper not found.", "{path}");
+        app.delete(path).token(&token).await.assert_status(404);
+    }
+
+    for path in [
+        "/admin/realms/acme/clients/c9/protocol-mappers/models/m9",
+        "/admin/realms/acme/clients/s1/protocol-mappers/models/m2",
+        "/admin/realms/acme/client-scopes/c1/protocol-mappers/models/m1",
+        "/admin/realms/missing/clients/c1/protocol-mappers/models/m1",
+    ] {
+        app.put(path)
+            .token(&token)
+            .json(json!({"name": "changed"}))
+            .await
+            .assert_status(404);
+        app.delete(path).token(&token).await.assert_status(404);
+    }
+
+    assert_eq!(mapper_count().await?, 3);
+    let outsider = app
+        .get("/admin/realms/other/clients/c9/protocol-mappers/models/m9")
+        .token(&token)
+        .await;
+    assert_eq!(outsider.json()["name"], "outsider");
+    let first = app
+        .get("/admin/realms/acme/clients/c2/protocol-mappers/models/m1")
+        .token(&token)
+        .await;
+    assert_eq!(first.json()["name"], "alpha");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_mappers_are_400_on_update(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    mapper("client_id", "c1", "m1", "alpha", "openid-connect").await?;
+    config("m1", "a", "1").await?;
+    let long = "x".repeat(256);
+    let many: serde_json::Map<String, Value> = (0..201).map(|n| (format!("a{n}"), json!("v"))).collect();
+    let path = "/admin/realms/acme/clients/c1/protocol-mappers/models/m1";
+
+    for body in [
+        json!([]),
+        json!("mapper"),
+        json!({"name": ""}),
+        json!({"name": "   "}),
+        json!({"name": 5}),
+        json!({"name": long}),
+        json!({"name": "bad\u{0}name"}),
+        json!({"protocolMapper": ""}),
+        json!({"protocolMapper": 5}),
+        json!({"protocolMapper": long}),
+        json!({"protocol": "ldap"}),
+        json!({"protocol": 5}),
+        json!({"protocol": "saml"}),
+        json!({"config": []}),
+        json!({"config": {"": "v"}}),
+        json!({"config": {"a": null}}),
+        json!({"config": {"a": {"x": 1}}}),
+        json!({"config": {"a": "x".repeat(2049)}}),
+        json!({"config": many}),
+    ] {
+        let response = app.put(path).token(&token).json(body.clone()).await;
+        assert_eq!(response.status(), 400, "{body}");
+    }
+
+    app.put(path).token(&token).body("{").await.assert_status(400);
+
+    let body = app.get(path).token(&token).await.json();
+    assert_eq!(body["name"], "alpha");
+    assert_eq!(body["config"], json!({"a": "1"}));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_deletes_a_protocol_mapper(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", "openid-connect").await?;
+    mapper("client_id", "c1", "m1", "alpha", "openid-connect").await?;
+    mapper("client_scope_id", "s1", "m2", "beta", "openid-connect").await?;
+    mapper("client_scope_id", "s1", "m3", "gamma", "openid-connect").await?;
+    mapper("client_scope_id", "s1", "m4", "delta", "openid-connect").await?;
+
+    for path in [
+        "/admin/realms/acme/clients/c1/protocol-mappers/models/m1",
+        "/admin/realms/acme/client-scopes/s1/protocol-mappers/models/m2",
+        "/admin/realms/acme/client-templates/s1/protocol-mappers/models/m3",
+    ] {
+        app.delete(path).token(&token).await.assert_status(204);
+        app.get(path).token(&token).await.assert_status(404);
+        let again = app.delete(path).token(&token).await;
+        again.assert_status(404);
+        assert_eq!(again.json()["errorMessage"], "Protocol mapper not found.");
+    }
+
+    app.delete("/admin/realms/acme/client-scopes/s1/protocol-mappers/models/m4")
+        .await
+        .assert_status(401);
+    assert_eq!(mapper_count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_mapper_removes_its_rows(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", "openid-connect").await?;
+    db::query!("SET CONSTRAINTS ALL DEFERRED").statement().await?;
+
+    for (column, owner, id) in [("client_id", "c1", "m1"), ("client_scope_id", "s1", "m2")] {
+        mapper(column, owner, id, id, "openid-connect").await?;
+        config(id, "a", "1").await?;
+        config(id, "b", "2").await?;
+        db::table("client_session_prot_mapper")
+            .insert(values! { protocol_mapper_id: id, client_session: format!("session-{id}") })
+            .await?;
+    }
+
+    app.delete("/admin/realms/acme/clients/c1/protocol-mappers/models/m1")
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    for (table, column) in [
+        ("protocol_mapper", "id"),
+        ("protocol_mapper_config", "protocol_mapper_id"),
+        ("client_session_prot_mapper", "protocol_mapper_id"),
+    ] {
+        let rows = |id: &'static str| db::table(table).filter(db::col(column).eq(id)).count();
+        assert_eq!(rows("m1").await?, 0, "{table} of the deleted mapper");
+        assert_eq!(
+            rows("m2").await?,
+            if table == "protocol_mapper_config" { 2 } else { 1 },
+            "{table} of the other mapper"
+        );
+    }
+
+    app.delete("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .assert_status(204);
+    app.delete("/admin/realms/acme/clients/c1")
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(mapper_count().await?, 0);
+    assert_eq!(rows_in("protocol_mapper_config").await?, 0);
+
+    Ok(())
+}
