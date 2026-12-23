@@ -37,7 +37,10 @@ pub fn routes(route: &mut Router) {
             route.put("/realms/{realm}/groups/{group-id}", groups::update);
             route.delete("/realms/{realm}/groups/{group-id}", groups::destroy);
             route.get("/realms/{realm}/roles", realm_roles::index);
+            route.post("/realms/{realm}/roles", realm_roles::store);
             route.get("/realms/{realm}/roles/{role-name}", realm_roles::show);
+            route.put("/realms/{realm}/roles/{role-name}", realm_roles::update);
+            route.delete("/realms/{realm}/roles/{role-name}", realm_roles::destroy);
             route.get("/realms/{realm}/clients", clients::index);
             route.post("/realms/{realm}/clients", clients::store);
             route.get("/realms/{realm}/clients/{client-uuid}", clients::show);

@@ -1,5 +1,5 @@
 use app::actions::auth::seed::seed_admin;
-use app::models::{KeycloakRole, Realm};
+use app::models::{Client, ClientSession, KeycloakGroup, KeycloakRole, Realm, UserEntity, UserSession};
 use laravel::db::{self, values};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -277,6 +277,421 @@ async fn paging_values_are_bounded(app: Application) -> laravel::Result<()> {
     assert_eq!(count("first=-1&max=3").await, 3);
     assert_eq!(count("first=1003&max=10").await, 2);
     assert_eq!(count("first=999999").await, 0);
+
+    Ok(())
+}
+
+fn role_path(realm: &str, name: &str) -> String {
+    format!("/admin/realms/{realm}/roles/{name}")
+}
+
+async fn snapshot() -> laravel::Result<Vec<(String, u64)>> {
+    let tables = db::query!("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")
+        .select_as::<String>()
+        .await?;
+    let mut counts = Vec::new();
+
+    for table in tables {
+        counts.push((table.clone(), db::table(table.as_str()).count().await?));
+    }
+
+    Ok(counts)
+}
+
+async fn shared_rows(realm: &Realm) -> laravel::Result<()> {
+    role_row(realm, "leader", "leader").await?;
+    role_row(realm, "member", "member").await?;
+    create!(UserEntity {
+        id: "user",
+        username: "jo",
+        realm_id: realm.id.clone(),
+        enabled: true,
+        email_constraint: uuid::Uuid::new_v4().to_string()
+    })
+    .await?;
+    create!(KeycloakGroup {
+        id: "group",
+        name: "staff",
+        parent_group: " ",
+        realm_id: realm.id.clone()
+    })
+    .await?;
+    create!(Client {
+        id: "client",
+        client_id: "app",
+        realm_id: realm.id.clone(),
+        enabled: true,
+        protocol: "openid-connect"
+    })
+    .await?;
+    create!(UserSession {
+        id: "session",
+        realm_id: realm.id.clone(),
+        user_id: "user"
+    })
+    .await?;
+    create!(ClientSession {
+        id: "client-session",
+        client_id: "client",
+        session_id: "session",
+        realm_id: realm.id.clone()
+    })
+    .await?;
+    db::table("client_scope")
+        .insert(values! { id: "scope", name: "profile", realm_id: realm.id.clone() })
+        .await?;
+
+    Ok(())
+}
+
+/// A role with an attribute, a parent and a child, and every kind of mapping the shared rows can hold.
+async fn filled_role(realm: &Realm, name: &str) -> laravel::Result<()> {
+    let id = format!("id-{name}");
+    role_row(realm, &id, name).await?;
+    role_attribute(&id, "k", "v").await?;
+    db::table("composite_role")
+        .insert(values! { composite: "leader", child_role: id.clone() })
+        .await?;
+    db::table("composite_role")
+        .insert(values! { composite: id.clone(), child_role: "member" })
+        .await?;
+    db::table("user_role_mapping")
+        .insert(values! { role_id: id.clone(), user_id: "user" })
+        .await?;
+    db::table("group_role_mapping")
+        .insert(values! { role_id: id.clone(), group_id: "group" })
+        .await?;
+    db::table("fed_user_role_mapping")
+        .insert(values! { role_id: id.clone(), user_id: "user", realm_id: realm.id.clone() })
+        .await?;
+    db::table("scope_mapping")
+        .insert(values! { client_id: "client", role_id: id.clone() })
+        .await?;
+    db::table("client_scope_role_mapping")
+        .insert(values! { scope_id: "scope", role_id: id.clone() })
+        .await?;
+    db::table("client_session_role")
+        .insert(values! { client_session: "client-session", role_id: id })
+        .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn changing_roles_requires_a_token(app: Application) -> laravel::Result<()> {
+    seed_admin("password").await?;
+
+    app.post("/admin/realms/master/roles")
+        .json(json!({ "name": "x" }))
+        .await
+        .assert_status(401);
+    app.put("/admin/realms/master/roles/admin")
+        .json(json!({}))
+        .await
+        .assert_status(401);
+    app.delete("/admin/realms/master/roles/admin").await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_creates_a_realm_role(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+
+    let response = app
+        .post("/admin/realms/acme/roles")
+        .token(&token)
+        .json(json!({
+            "id": "chosen",
+            "name": "  editor ",
+            "description": "Can edit",
+            "composite": true,
+            "clientRole": true,
+            "containerId": "elsewhere",
+            "attributes": { "team": ["red", "blue"], "level": 3 }
+        }))
+        .await;
+    response.assert_status(201);
+    let location = response.header("Location").expect("a location");
+    assert!(location.ends_with("/admin/realms/acme/roles/editor"), "{location}");
+    assert!(response.text().is_empty());
+
+    let role = app.get(role_path("acme", "editor")).token(&token).await.json();
+    assert_ne!(role["id"], "chosen");
+    assert_eq!(role["name"], "editor");
+    assert_eq!(role["description"], "Can edit");
+    assert_eq!(role["composite"], false);
+    assert_eq!(role["clientRole"], false);
+    assert_eq!(role["containerId"], "realm-acme");
+    assert_eq!(role["attributes"]["level"], json!(["3"]));
+    assert_eq!(role["attributes"]["team"].as_array().expect("values").len(), 2);
+
+    let row = KeycloakRole::first_where(KeycloakRole::name.eq("editor"))
+        .await?
+        .expect("a row");
+    assert_eq!(row.realm_id.as_deref(), Some("realm-acme"));
+    assert_eq!(row.realm.as_deref(), Some("realm-acme"));
+    assert_eq!(row.client_realm_constraint.as_deref(), Some("realm-acme"));
+    assert!(!row.client_role);
+
+    app.post("/admin/realms/nope/roles")
+        .token(&token)
+        .json(json!({ "name": "x" }))
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn names_are_unique_per_container(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    realm_row("other").await?;
+    let create = |realm: &str, name: &str| {
+        app.post(format!("/admin/realms/{realm}/roles"))
+            .token(&token)
+            .json(json!({ "name": name }))
+    };
+
+    create("acme", "dup").await.assert_status(201);
+    let response = create("acme", "dup").await;
+    response.assert_status(409);
+    assert!(response.json()["errorMessage"].is_string());
+    create("acme", "Dup").await.assert_status(201);
+    create("other", "dup").await.assert_status(201);
+
+    create!(KeycloakRole {
+        id: "seeded",
+        name: "seeded",
+        realm_id: acme.id.clone(),
+        realm: acme.id.clone()
+    })
+    .await?;
+    create("acme", "seeded").await.assert_status(409);
+
+    create!(KeycloakRole {
+        id: "client-role",
+        name: "clash",
+        client_role: true,
+        client: "c1",
+        realm_id: acme.id.clone(),
+        client_realm_constraint: "c1"
+    })
+    .await?;
+    create("acme", "clash").await.assert_status(201);
+
+    assert_eq!(
+        KeycloakRole::query()
+            .filter(KeycloakRole::name.eq("dup"))
+            .count()
+            .await?,
+        2
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_bodies_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let before = snapshot().await?;
+    let long = "x".repeat(256);
+
+    let bodies = [
+        json!([]),
+        json!("text"),
+        json!({}),
+        json!({ "name": null }),
+        json!({ "name": "" }),
+        json!({ "name": "   " }),
+        json!({ "name": 5 }),
+        json!({ "name": long }),
+        json!({ "name": "a\nb" }),
+        json!({ "name": "a\u{0}b" }),
+        json!({ "name": "ok", "description": 5 }),
+        json!({ "name": "ok", "description": long }),
+        json!({ "name": "ok", "attributes": [] }),
+        json!({ "name": "ok", "attributes": { "k": long } }),
+        json!({ "name": "ok", "attributes": { "k": { "deep": 1 } } }),
+        json!({ "name": "ok", "attributes": { "": "v" } }),
+    ];
+
+    for body in bodies {
+        app.post("/admin/realms/acme/roles")
+            .token(&token)
+            .json(body)
+            .await
+            .assert_status(400);
+    }
+    app.post("/admin/realms/acme/roles")
+        .token(&token)
+        .body("{not json")
+        .await
+        .assert_status(400);
+
+    assert_eq!(snapshot().await?, before);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_updates_a_realm_role(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    role_row(&acme, "r2", "editor").await?;
+    role_row(&other, "r3", "outsider").await?;
+    role_attribute("r1", "old", "1").await?;
+    let put = |name: &str, body: serde_json::Value| app.put(role_path("acme", name)).token(&token).json(body);
+    let get = |name: &str| app.get(role_path("acme", name)).token(&token);
+
+    put(
+        "viewer",
+        json!({ "description": "Looks", "attributes": { "team": ["red"] }, "id": "x", "composite": true }),
+    )
+    .await
+    .assert_status(204);
+    let role = get("viewer").await.json();
+    assert_eq!(role["id"], "r1");
+    assert_eq!(role["description"], "Looks");
+    assert_eq!(role["attributes"], json!({ "team": ["red"] }));
+    assert_eq!(role["composite"], false);
+
+    put("viewer", json!({})).await.assert_status(204);
+    let role = get("viewer").await.json();
+    assert_eq!(role["description"], "Looks");
+    assert_eq!(role["attributes"], json!({ "team": ["red"] }));
+
+    put("viewer", json!({ "attributes": {} })).await.assert_status(204);
+    assert_eq!(get("viewer").await.json()["attributes"], json!({}));
+
+    put("viewer", json!({ "description": "" })).await.assert_status(204);
+    assert!(get("viewer").await.json().get("description").is_none());
+
+    put("viewer", json!({ "name": "viewer" })).await.assert_status(204);
+    put("viewer", json!({ "name": "editor" })).await.assert_status(409);
+    put("viewer", json!({ "name": " reader " })).await.assert_status(204);
+    get("viewer").await.assert_status(404);
+    assert_eq!(get("reader").await.json()["id"], "r1");
+
+    put("reader", json!({ "name": "" })).await.assert_status(400);
+    put("reader", json!({ "description": 5 })).await.assert_status(400);
+    app.put(role_path("acme", "reader"))
+        .token(&token)
+        .body("{nope")
+        .await
+        .assert_status(400);
+    put("missing", json!({})).await.assert_status(404);
+    put("outsider", json!({})).await.assert_status(404);
+    app.put(role_path("nope", "reader"))
+        .token(&token)
+        .json(json!({}))
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn protected_roles_cannot_be_deleted_or_renamed(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    role_row(&acme, "default", "default-roles-acme").await?;
+    db::table("realm")
+        .filter(db::col("id").eq("realm-acme"))
+        .update(values! { default_role: "default" })
+        .await?;
+
+    app.put(role_path("master", "admin"))
+        .token(&token)
+        .json(json!({ "name": "root" }))
+        .await
+        .assert_status(400);
+    app.delete(role_path("master", "admin"))
+        .token(&token)
+        .await
+        .assert_status(400);
+    app.put(role_path("master", "admin"))
+        .token(&token)
+        .json(json!({ "description": "still fine" }))
+        .await
+        .assert_status(204);
+    app.get(role_path("master", "admin"))
+        .token(&token)
+        .await
+        .assert_status(200);
+
+    app.delete(role_path("acme", "default-roles-acme"))
+        .token(&token)
+        .await
+        .assert_status(400);
+    app.get(role_path("acme", "default-roles-acme"))
+        .token(&token)
+        .await
+        .assert_status(200);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_role_removes_its_rows(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    shared_rows(&acme).await?;
+    filled_role(&acme, "keeper").await?;
+    let before = snapshot().await?;
+    filled_role(&acme, "goner").await?;
+    assert_ne!(snapshot().await?, before);
+
+    app.delete(role_path("acme", "goner"))
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    assert_eq!(snapshot().await?, before);
+    app.get(role_path("acme", "goner"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.get(role_path("acme", "keeper"))
+        .token(&token)
+        .await
+        .assert_status(200);
+    app.get(role_path("acme", "member"))
+        .token(&token)
+        .await
+        .assert_status(200);
+    app.delete(role_path("acme", "goner"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete(role_path("acme", "a%00b"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete(role_path("nope", "keeper"))
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_realm_still_works_with_roles(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let before = snapshot().await?;
+    let acme = realm_row("acme").await?;
+    shared_rows(&acme).await?;
+    filled_role(&acme, "one").await?;
+
+    app.delete("/admin/realms/acme").token(&token).await.assert_status(204);
+
+    assert_eq!(snapshot().await?, before);
 
     Ok(())
 }

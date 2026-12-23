@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use super::lookup::group_in_realm;
 use super::representation::{name_of, present, scalar_text};
 use super::tree::{MAX_DEPTH, TOP_LEVEL, Tree};
-use crate::actions::realms::lifecycle::purge;
+use crate::actions::realms::lifecycle::{lock_realm, purge};
 use crate::models::{KeycloakGroup, Realm};
 
 pub enum GroupOutcome {
@@ -15,19 +15,6 @@ pub enum GroupOutcome {
     NotFound,
     Cycle,
     TooDeep,
-}
-
-/// Holds the realm's row lock until the surrounding transaction ends, so group writes of one realm run one at a time.
-/// Without it, two moves can each pass the cycle check and together make a cycle, and a child can land under a parent
-/// that a concurrent delete is removing.
-async fn lock_realm(realm_id: &str) -> laravel::Result<()> {
-    let _: Option<String> = db::table("realm")
-        .filter(col("id").eq(realm_id))
-        .lock_for_update()
-        .value("id")
-        .await?;
-
-    Ok(())
 }
 
 /// Creates a group under `parent` (top level when `None`), or moves the group the body names by `id` there.
