@@ -4,8 +4,8 @@ use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
-    client_roles, clients, group_children, groups, realm_logout, realm_roles, realm_sessions, realms, token,
-    user_password, user_unmanaged_attributes, users, whoami,
+    client_roles, clients, group_children, groups, realm_logout, realm_roles, realm_sessions, realms, roles_by_id,
+    token, user_password, user_unmanaged_attributes, users, whoami,
 };
 
 pub fn routes(route: &mut Router) {
@@ -41,6 +41,9 @@ pub fn routes(route: &mut Router) {
             route.get("/realms/{realm}/roles/{role-name}", realm_roles::show);
             route.put("/realms/{realm}/roles/{role-name}", realm_roles::update);
             route.delete("/realms/{realm}/roles/{role-name}", realm_roles::destroy);
+            route.get("/realms/{realm}/roles-by-id/{role-id}", roles_by_id::show);
+            route.put("/realms/{realm}/roles-by-id/{role-id}", roles_by_id::update);
+            route.delete("/realms/{realm}/roles-by-id/{role-id}", roles_by_id::destroy);
             route.get("/realms/{realm}/clients", clients::index);
             route.post("/realms/{realm}/clients", clients::store);
             route.get("/realms/{realm}/clients/{client-uuid}/roles", client_roles::index);

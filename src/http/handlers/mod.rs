@@ -6,6 +6,7 @@ pub mod realm_logout;
 pub mod realm_roles;
 pub mod realm_sessions;
 pub mod realms;
+pub mod roles_by_id;
 pub mod token;
 pub mod user_password;
 pub mod user_unmanaged_attributes;
