@@ -3,7 +3,7 @@ use laravel::model::create;
 use serde_json::{Map, Value};
 
 use super::representation::{client_id_of, present, scalar_text};
-use crate::actions::realms::lifecycle::purge;
+use crate::actions::realms::lifecycle::{lock_realm, purge};
 use crate::models::{Client, Realm};
 
 const SECRET_LENGTH: usize = 32;
@@ -283,6 +283,12 @@ pub async fn update_client(
     }
 }
 
-pub async fn delete_client(client_uuid: &str) -> laravel::Result<()> {
-    purge("client", "id", client_uuid).await
+/// Under the realm lock, so role and group writes of the realm cannot slip a row in while the client goes.
+pub async fn delete_client(realm_id: &str, client_uuid: &str) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        lock_realm(realm_id).await?;
+
+        purge("client", "id", client_uuid).await
+    })
+    .await
 }

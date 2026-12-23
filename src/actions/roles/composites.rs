@@ -51,10 +51,11 @@ async fn child_ids(parents: &[String]) -> laravel::Result<Vec<String>> {
     Ok(found)
 }
 
-/// True when `target` is `from` or can be reached from it through composites. Level by level, with a visited set.
-async fn reaches(from: &str, target: &str) -> laravel::Result<bool> {
-    let mut seen = HashSet::from([from.to_string()]);
-    let mut level = vec![from.to_string()];
+/// True when `target` is one of `from` or can be reached from them through composites.
+/// One descent for all starting points, level by level, with a visited set.
+async fn reaches(from: &[String], target: &str) -> laravel::Result<bool> {
+    let mut seen: HashSet<String> = from.iter().cloned().collect();
+    let mut level: Vec<String> = seen.iter().cloned().collect();
 
     while !level.is_empty() {
         if level.iter().any(|id| id == target) {
@@ -91,7 +92,9 @@ async fn resolve(realm: &Realm, ids: &[String]) -> laravel::Result<Option<Vec<Ke
 
 pub async fn add(realm: &Realm, role_id: &str, ids: &[String]) -> laravel::Result<CompositeOutcome> {
     db::transaction(async |_| {
-        lock_realm(&realm.id).await?;
+        if !lock_realm(&realm.id).await? {
+            return Ok(CompositeOutcome::NotFound);
+        }
 
         let Some(parent) = role_in_realm(&realm.id, role_id).await? else {
             return Ok(CompositeOutcome::NotFound);
@@ -100,10 +103,10 @@ pub async fn add(realm: &Realm, role_id: &str, ids: &[String]) -> laravel::Resul
             return Ok(CompositeOutcome::NotFound);
         };
 
-        for child in &wanted {
-            if reaches(&child.id, &parent.id).await? {
-                return Ok(CompositeOutcome::Cycle);
-            }
+        let starts: Vec<String> = wanted.iter().map(|child| child.id.clone()).collect();
+
+        if reaches(&starts, &parent.id).await? {
+            return Ok(CompositeOutcome::Cycle);
         }
 
         let existing: HashSet<String> = child_ids(std::slice::from_ref(&parent.id)).await?.into_iter().collect();
@@ -121,7 +124,9 @@ pub async fn add(realm: &Realm, role_id: &str, ids: &[String]) -> laravel::Resul
 
 pub async fn remove(realm: &Realm, role_id: &str, ids: &[String]) -> laravel::Result<CompositeOutcome> {
     db::transaction(async |_| {
-        lock_realm(&realm.id).await?;
+        if !lock_realm(&realm.id).await? {
+            return Ok(CompositeOutcome::NotFound);
+        }
 
         let Some(parent) = role_in_realm(&realm.id, role_id).await? else {
             return Ok(CompositeOutcome::NotFound);

@@ -18,7 +18,7 @@ pub enum RoleOutcome {
     Protected(&'static str),
 }
 
-/// Creates a realm role, or a role of `client`. Runs under the realm lock so it cannot race a client delete.
+/// Creates a realm role, or a role of `client`. Runs under the realm lock, which client and realm deletes also take.
 pub async fn create_role(
     realm: &Realm,
     client: Option<&Client>,
@@ -28,7 +28,9 @@ pub async fn create_role(
     let client_id = client.map(|client| client.id.as_str());
 
     let saved = db::transaction(async |_| {
-        lock_realm(&realm.id).await?;
+        if !lock_realm(&realm.id).await? {
+            return Ok(RoleOutcome::NotFound);
+        }
 
         if let Some(client) = client {
             let still_there = Client::query()
@@ -114,7 +116,9 @@ fn is_admin_role(realm: &Realm, role: &KeycloakRole) -> bool {
 /// Changes the description and attributes the body carries, and renames the role when `name` differs.
 pub async fn update_role(realm: &Realm, role_id: &str, body: &Map<String, Value>) -> laravel::Result<RoleOutcome> {
     let saved = db::transaction(async |_| {
-        lock_realm(&realm.id).await?;
+        if !lock_realm(&realm.id).await? {
+            return Ok(RoleOutcome::NotFound);
+        }
 
         let Some(role) = role_in_realm(&realm.id, role_id).await? else {
             return Ok(RoleOutcome::NotFound);
@@ -164,7 +168,9 @@ pub async fn update_role(realm: &Realm, role_id: &str, body: &Map<String, Value>
 /// Deletes the role and every row that refers to it. `Saved` means it is gone.
 pub async fn delete_role(realm: &Realm, role_id: &str) -> laravel::Result<RoleOutcome> {
     db::transaction(async |_| {
-        lock_realm(&realm.id).await?;
+        if !lock_realm(&realm.id).await? {
+            return Ok(RoleOutcome::NotFound);
+        }
 
         let Some(role) = role_in_realm(&realm.id, role_id).await? else {
             return Ok(RoleOutcome::NotFound);

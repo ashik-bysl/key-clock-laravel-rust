@@ -112,10 +112,12 @@ pub fn validate(body: &Value) -> Result<(), String> {
     };
 
     if let Some(value) = present(body, "name") {
-        let valid = value
-            .as_str()
-            .map(str::trim)
-            .is_some_and(|name| !name.is_empty() && name.chars().count() <= 255 && !name.chars().any(char::is_control));
+        let valid = value.as_str().map(str::trim).is_some_and(|name| {
+            !name.is_empty()
+                && name.chars().count() <= 255
+                && !name.chars().any(char::is_control)
+                && !matches!(name, "." | "..")
+        });
 
         if !valid {
             return Err("Invalid name.".to_string());

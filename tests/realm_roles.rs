@@ -1139,3 +1139,72 @@ async fn holders_page_stably(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test]
+async fn adding_many_children_in_one_chain_stays_fast(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    role_row(&acme, "parent", "parent").await?;
+    let count = 400;
+    for index in 0..count {
+        role_row(&acme, &format!("x{index}"), &format!("x{index}")).await?;
+    }
+    for index in 0..count - 1 {
+        db::table("composite_role")
+            .insert(values! { composite: format!("x{index}"), child_role: format!("x{}", index + 1) })
+            .await?;
+    }
+    let children: Vec<_> = (0..count).map(|index| json!({ "id": format!("x{index}") })).collect();
+
+    let started = std::time::Instant::now();
+    app.post(composites_path("acme", "parent"))
+        .token(&token)
+        .json(json!(children))
+        .await
+        .assert_status(204);
+
+    assert!(started.elapsed().as_secs() < 5, "took {:?}", started.elapsed());
+    assert_eq!(child_count("parent").await?, count as u64);
+
+    let mut cyclic: Vec<_> = vec![json!({ "id": "x0" })];
+    cyclic.push(json!({ "id": "x399" }));
+    app.post(composites_path("acme", "x399"))
+        .token(&token)
+        .json(json!(cyclic))
+        .await
+        .assert_status(400);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn dot_segment_names_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    realm_row("acme").await?;
+    let before = snapshot().await?;
+
+    for name in [".", "..", " .. "] {
+        app.post("/admin/realms/acme/roles")
+            .token(&token)
+            .json(json!({ "name": name }))
+            .await
+            .assert_status(400);
+    }
+    app.post("/admin/realms/acme/roles")
+        .token(&token)
+        .json(json!({ "name": "..." }))
+        .await
+        .assert_status(201);
+    app.put("/admin/realms/acme/roles/...")
+        .token(&token)
+        .json(json!({ "name": ".." }))
+        .await
+        .assert_status(400);
+
+    assert_eq!(
+        snapshot().await?.iter().map(|(_, n)| n).sum::<u64>(),
+        before.iter().map(|(_, n)| n).sum::<u64>() + 1
+    );
+
+    Ok(())
+}

@@ -101,10 +101,6 @@ The system SHALL update the role's description and attributes.
 - **WHEN** the body carries a different `name`
 - **THEN** the response is 204 and the role has the new name, or 409 when it is taken
 
-#### Scenario: Protected role
-- **WHEN** the role is the `admin` role of the master realm and the body renames it
-- **THEN** the response is 400
-
 ### Requirement: Delete a client role by name
 `DELETE /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}`
 
@@ -125,10 +121,6 @@ The system SHALL delete the role and remove it from users, groups, and composite
 #### Scenario: Unknown target
 - **WHEN** the role, client, or related item does not exist
 - **THEN** the response is 404
-
-#### Scenario: Protected role
-- **WHEN** the role is the `admin` role of the master realm, or the realm's default role
-- **THEN** the response is 400 and the role stays
 
 ### Requirement: List composites of a client role
 `GET /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites`
