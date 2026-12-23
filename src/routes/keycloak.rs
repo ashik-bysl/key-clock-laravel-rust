@@ -4,9 +4,9 @@ use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
-    client_role_composites, client_roles, clients, group_children, groups, realm_logout, realm_role_composites,
-    realm_roles, realm_sessions, realms, role_composites_by_id, roles_by_id, token, user_password,
-    user_unmanaged_attributes, users, whoami,
+    client_role_composites, client_role_holders, client_roles, clients, group_children, groups, realm_logout,
+    realm_role_composites, realm_role_holders, realm_roles, realm_sessions, realms, role_composites_by_id, roles_by_id,
+    token, user_password, user_unmanaged_attributes, users, whoami,
 };
 
 pub fn routes(route: &mut Router) {
@@ -60,6 +60,8 @@ pub fn routes(route: &mut Router) {
                 "/realms/{realm}/roles/{role-name}/composites/clients/{client-uuid}",
                 realm_role_composites::clients,
             );
+            route.get("/realms/{realm}/roles/{role-name}/users", realm_role_holders::users);
+            route.get("/realms/{realm}/roles/{role-name}/groups", realm_role_holders::groups);
             route.put("/realms/{realm}/roles/{role-name}", realm_roles::update);
             route.delete("/realms/{realm}/roles/{role-name}", realm_roles::destroy);
             route.get("/realms/{realm}/roles-by-id/{role-id}", roles_by_id::show);
@@ -106,6 +108,14 @@ pub fn routes(route: &mut Router) {
             route.get(
                 "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites/clients/{target-client-uuid}",
                 client_role_composites::clients,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/users",
+                client_role_holders::users,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/roles/{role-name}/groups",
+                client_role_holders::groups,
             );
             route.get("/realms/{realm}/clients/{client-uuid}/roles", client_roles::index);
             route.post("/realms/{realm}/clients/{client-uuid}/roles", client_roles::store);

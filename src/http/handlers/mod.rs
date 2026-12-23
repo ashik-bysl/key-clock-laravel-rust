@@ -1,10 +1,12 @@
 pub mod client_role_composites;
+pub mod client_role_holders;
 pub mod client_roles;
 pub mod clients;
 pub mod group_children;
 pub mod groups;
 pub mod realm_logout;
 pub mod realm_role_composites;
+pub mod realm_role_holders;
 pub mod realm_roles;
 pub mod realm_sessions;
 pub mod realms;

@@ -452,3 +452,69 @@ async fn client_role_composites_work(app: Application) -> laravel::Result<()> {
 
     Ok(())
 }
+
+#[laravel::test]
+async fn client_role_holders_work(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", "app").await?;
+    client_row(&acme, "c2", "second").await?;
+    client_role_row(&acme, "c1", "r1", "manager").await?;
+    client_role_row(&acme, "c2", "r2", "manager").await?;
+    create!(UserEntity {
+        id: "u1",
+        username: "amy",
+        realm_id: acme.id.clone(),
+        enabled: true,
+        email_constraint: uuid::Uuid::new_v4().to_string()
+    })
+    .await?;
+    create!(app::models::KeycloakGroup {
+        id: "g1",
+        name: "staff",
+        parent_group: " ",
+        realm_id: acme.id.clone()
+    })
+    .await?;
+    db::table("user_role_mapping")
+        .insert(values! { role_id: "r1", user_id: "u1" })
+        .await?;
+    db::table("group_role_mapping")
+        .insert(values! { role_id: "r1", group_id: "g1" })
+        .await?;
+
+    let users = app
+        .get(format!("{}/users", role_path("acme", "c1", "manager")))
+        .token(&token)
+        .await;
+    users.assert_status(200);
+    assert_eq!(users.json()[0]["username"], "amy");
+    let groups = app
+        .get(format!("{}/groups", role_path("acme", "c1", "manager")))
+        .token(&token)
+        .await;
+    groups.assert_status(200);
+    assert_eq!(groups.json()[0]["name"], "staff");
+
+    for tail in ["users", "groups"] {
+        let other = app
+            .get(format!("{}/{tail}", role_path("acme", "c2", "manager")))
+            .token(&token)
+            .await;
+        other.assert_status(200);
+        assert_eq!(other.json(), json!([]));
+        app.get(format!("{}/{tail}", role_path("acme", "c1", "missing")))
+            .token(&token)
+            .await
+            .assert_status(404);
+        app.get(format!("{}/{tail}", role_path("acme", "nope", "manager")))
+            .token(&token)
+            .await
+            .assert_status(404);
+        app.get(format!("{}/{tail}", role_path("acme", "c1", "manager")))
+            .await
+            .assert_status(401);
+    }
+
+    Ok(())
+}

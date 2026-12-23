@@ -933,3 +933,209 @@ async fn composites_with_unknown_or_foreign_roles_are_404(app: Application) -> l
 
     Ok(())
 }
+
+async fn user_row(realm: &Realm, id: &str, username: &str) -> laravel::Result<UserEntity> {
+    create!(UserEntity {
+        id: id,
+        username: username,
+        first_name: "Jo",
+        realm_id: realm.id.clone(),
+        enabled: true,
+        email_constraint: uuid::Uuid::new_v4().to_string()
+    })
+    .await
+}
+
+async fn group_row(realm: &Realm, id: &str, name: &str, parent: &str) -> laravel::Result<KeycloakGroup> {
+    create!(KeycloakGroup {
+        id: id,
+        name: name,
+        parent_group: parent,
+        realm_id: realm.id.clone()
+    })
+    .await
+}
+
+#[laravel::test]
+async fn holder_routes_require_a_token_and_a_known_role(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    role_row(&other, "r2", "outsider").await?;
+    client_role_row(&acme, "c1", "r3", "manager").await?;
+
+    for tail in ["users", "groups"] {
+        app.get(format!("/admin/realms/acme/roles/viewer/{tail}"))
+            .await
+            .assert_status(401);
+        for name in ["missing", "outsider", "manager", "a%00b"] {
+            let response = app
+                .get(format!("/admin/realms/acme/roles/{name}/{tail}"))
+                .token(&token)
+                .await;
+            response.assert_status(404);
+            assert_eq!(response.json()["errorMessage"], "Role not found.");
+        }
+        app.get(format!("/admin/realms/nope/roles/viewer/{tail}"))
+            .token(&token)
+            .await
+            .assert_status(404);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_lists_users_with_a_role(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    role_row(&acme, "r2", "editor").await?;
+    user_row(&acme, "u2", "zed").await?;
+    user_row(&acme, "u1", "amy").await?;
+    user_row(&acme, "u3", "via-group").await?;
+    user_row(&acme, "u4", "via-composite").await?;
+    user_row(&other, "u9", "stranger").await?;
+    for user in ["u1", "u2", "u9"] {
+        db::table("user_role_mapping")
+            .insert(values! { role_id: "r1", user_id: user })
+            .await?;
+    }
+    db::table("user_role_mapping")
+        .insert(values! { role_id: "r2", user_id: "u4" })
+        .await?;
+    db::table("composite_role")
+        .insert(values! { composite: "r2", child_role: "r1" })
+        .await?;
+    group_row(&acme, "g1", "staff", " ").await?;
+    db::table("group_role_mapping")
+        .insert(values! { role_id: "r1", group_id: "g1" })
+        .await?;
+    db::table("user_group_membership")
+        .insert(values! { group_id: "g1", user_id: "u3" })
+        .await?;
+    let path = "/admin/realms/acme/roles/viewer/users";
+    let usernames = |users: &serde_json::Value| -> Vec<String> {
+        users
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|user| user["username"].as_str().expect("a name").to_string())
+            .collect()
+    };
+
+    let response = app.get(path).token(&token).await;
+    response.assert_status(200);
+    let users = response.json();
+    assert_eq!(usernames(&users), ["amy", "zed"]);
+    assert_eq!(users[0]["id"], "u1");
+    assert_eq!(users[0]["firstName"], "Jo");
+    assert!(users[0].get("attributes").is_none() || users[0]["attributes"].is_object());
+
+    let brief = app
+        .get(format!("{path}?briefRepresentation=true"))
+        .token(&token)
+        .await
+        .json();
+    assert!(brief[0].get("attributes").is_none());
+    assert!(brief[0].get("createdTimestamp").is_none());
+    let full = app
+        .get(format!("{path}?briefRepresentation=false"))
+        .token(&token)
+        .await
+        .json();
+    assert!(full[0]["attributes"].is_object());
+
+    assert_eq!(
+        usernames(&app.get(format!("{path}?first=1&max=1")).token(&token).await.json()),
+        ["zed"]
+    );
+    assert_eq!(
+        usernames(&app.get(format!("{path}?max=0")).token(&token).await.json()).len(),
+        2
+    );
+    assert!(usernames(&app.get(format!("{path}?first=5")).token(&token).await.json()).is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_lists_groups_with_a_role(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    group_row(&acme, "g1", "staff", " ").await?;
+    group_row(&acme, "g2", "ops", "g1").await?;
+    group_row(&acme, "g3", "unrelated", " ").await?;
+    group_row(&other, "g9", "foreign", " ").await?;
+    for group in ["g1", "g2", "g9"] {
+        db::table("group_role_mapping")
+            .insert(values! { role_id: "r1", group_id: group })
+            .await?;
+    }
+    db::table("group_attribute")
+        .insert(values! { id: "a1", group_id: "g2", name: "region", value: "eu" })
+        .await?;
+    let path = "/admin/realms/acme/roles/viewer/groups";
+
+    let brief = app.get(path).token(&token).await.json();
+    let names: Vec<_> = brief
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|group| group["name"].clone())
+        .collect();
+    assert_eq!(names, [json!("ops"), json!("staff")]);
+    assert_eq!(brief[0]["path"], "/staff/ops");
+    assert!(brief[0].get("attributes").is_none());
+    let full = app
+        .get(format!("{path}?briefRepresentation=false"))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(full[0]["attributes"], json!({ "region": ["eu"] }));
+    assert_eq!(full[0]["parentId"], "g1");
+
+    let paged = app.get(format!("{path}?first=1&max=5")).token(&token).await.json();
+    assert_eq!(paged.as_array().expect("a list").len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn holders_page_stably(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    for index in 0..30 {
+        group_row(&acme, &format!("p{index:02}"), &format!("parent{index:02}"), " ").await?;
+        group_row(&acme, &format!("g{index:02}"), "admins", &format!("p{index:02}")).await?;
+        db::table("group_role_mapping")
+            .insert(values! { role_id: "r1", group_id: format!("g{index:02}") })
+            .await?;
+    }
+    let mut seen = Vec::new();
+
+    for first in (0..30).step_by(7) {
+        let page = app
+            .get(format!("/admin/realms/acme/roles/viewer/groups?first={first}&max=7"))
+            .token(&token)
+            .await
+            .json();
+        seen.extend(
+            page.as_array()
+                .expect("a list")
+                .iter()
+                .map(|group| group["id"].as_str().expect("an id").to_string()),
+        );
+    }
+    seen.sort();
+    seen.dedup();
+
+    assert_eq!(seen.len(), 30);
+
+    Ok(())
+}
