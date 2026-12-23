@@ -13,11 +13,11 @@ use crate::http::handlers::realms::escape_segment;
 
 #[laravel::query]
 pub struct RoleQuery {
-    search: Option<String>,
-    first: Option<i64>,
-    max: Option<i64>,
+    pub search: Option<String>,
+    pub first: Option<i64>,
+    pub max: Option<i64>,
     #[serde(rename = "briefRepresentation")]
-    brief_representation: Option<bool>,
+    pub brief_representation: Option<bool>,
 }
 
 pub async fn index(Params(realm_name): Params<String>, Query(params): Query<RoleQuery>) -> laravel::Result<Response> {

@@ -1,3 +1,4 @@
+pub mod client_roles;
 pub mod clients;
 pub mod group_children;
 pub mod groups;
