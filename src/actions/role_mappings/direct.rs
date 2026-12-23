@@ -112,10 +112,10 @@ async fn lock_and_check(realm: &Realm, owner: &Owner, level: &Level) -> laravel:
         }));
     }
 
-    if let Level::Client(uuid) = level {
-        if client_in_realm(&realm.id, uuid).await?.is_none() {
-            return Ok(Err("Client not found."));
-        }
+    if let Level::Client(uuid) = level
+        && client_in_realm(&realm.id, uuid).await?.is_none()
+    {
+        return Ok(Err("Client not found."));
     }
 
     Ok(Ok(()))
