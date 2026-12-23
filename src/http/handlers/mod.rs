@@ -3,6 +3,7 @@ pub mod client_role_holders;
 pub mod client_roles;
 pub mod clients;
 pub mod group_children;
+pub mod group_client_role_mappings;
 pub mod group_realm_role_mappings;
 pub mod group_role_mappings;
 pub mod groups;
