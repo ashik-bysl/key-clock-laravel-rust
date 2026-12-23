@@ -18,6 +18,10 @@ The system SHALL return the role with the given id, whether it is a realm or cli
 - **WHEN** the caller cannot view roles
 - **THEN** the response is 403
 
+#### Scenario: Unknown target
+- **WHEN** the role does not exist in the realm
+- **THEN** the response is 404
+
 ### Requirement: Update a role by id
 `PUT /admin/realms/{realm}/roles-by-id/{role-id}`
 
@@ -34,6 +38,18 @@ The system SHALL update the role's description and attributes.
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage roles
 - **THEN** the response is 403
+
+#### Scenario: Unknown target
+- **WHEN** the role does not exist in the realm
+- **THEN** the response is 404
+
+#### Scenario: Rename
+- **WHEN** the body carries a different `name`
+- **THEN** the response is 204 and the role has the new name, or 409 when it is taken
+
+#### Scenario: Protected role
+- **WHEN** the role is the `admin` role of the master realm and the body renames it
+- **THEN** the response is 400
 
 ### Requirement: Delete a role by id
 `DELETE /admin/realms/{realm}/roles-by-id/{role-id}`
@@ -52,6 +68,14 @@ The system SHALL delete the role and remove it from users, groups, and composite
 - **WHEN** the caller cannot manage roles
 - **THEN** the response is 403
 
+#### Scenario: Unknown target
+- **WHEN** the role does not exist in the realm
+- **THEN** the response is 404
+
+#### Scenario: Protected role
+- **WHEN** the role is the `admin` role of the master realm, or the realm's default role
+- **THEN** the response is 400 and the role stays
+
 ### Requirement: List composites of a role by id
 `GET /admin/realms/{realm}/roles-by-id/{role-id}/composites`
 
@@ -69,6 +93,10 @@ The system SHALL return the role's children, filtered by `search`, paged by `fir
 - **WHEN** the caller cannot view roles
 - **THEN** the response is 403
 
+#### Scenario: Unknown target
+- **WHEN** the role does not exist in the realm
+- **THEN** the response is 404
+
 ### Requirement: Add composites to a role by id
 `POST /admin/realms/{realm}/roles-by-id/{role-id}/composites`
 
@@ -82,6 +110,18 @@ The system SHALL make the role composite by adding the listed roles as children.
 - **WHEN** the caller cannot manage roles
 - **THEN** the response is 403
 
+#### Scenario: Unknown target
+- **WHEN** the role does not exist in the realm
+- **THEN** the response is 404
+
+#### Scenario: Cycle
+- **WHEN** a listed role is the role itself, or already has the role among its composites
+- **THEN** the response is 400 and nothing is added
+
+#### Scenario: Invalid request
+- **WHEN** the body is not an array of roles with ids, or lists more than 1000
+- **THEN** the response is 400
+
 ### Requirement: Remove composites from a role by id
 `DELETE /admin/realms/{realm}/roles-by-id/{role-id}/composites`
 
@@ -94,6 +134,14 @@ The system SHALL remove the listed roles from the role's children.
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage roles
 - **THEN** the response is 403
+
+#### Scenario: Unknown target
+- **WHEN** the role does not exist in the realm
+- **THEN** the response is 404
+
+#### Scenario: Invalid request
+- **WHEN** the body is not an array of roles with ids, or lists more than 1000
+- **THEN** the response is 400
 
 ### Requirement: List client-level composites by role id
 `GET /admin/realms/{realm}/roles-by-id/{role-id}/composites/clients/{clientUuid}`
@@ -124,6 +172,10 @@ The system SHALL return the children that are realm roles.
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot view roles
 - **THEN** the response is 403
+
+#### Scenario: Unknown target
+- **WHEN** the role does not exist in the realm
+- **THEN** the response is 404
 
 ### Requirement: Get role management permissions by id
 `GET /admin/realms/{realm}/roles-by-id/{role-id}/management/permissions`

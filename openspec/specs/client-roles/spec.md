@@ -97,6 +97,14 @@ The system SHALL update the role's description and attributes.
 - **WHEN** a role with the name already exists
 - **THEN** the response is 409
 
+#### Scenario: Rename
+- **WHEN** the body carries a different `name`
+- **THEN** the response is 204 and the role has the new name, or 409 when it is taken
+
+#### Scenario: Protected role
+- **WHEN** the role is the `admin` role of the master realm and the body renames it
+- **THEN** the response is 400
+
 ### Requirement: Delete a client role by name
 `DELETE /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}`
 
@@ -117,6 +125,10 @@ The system SHALL delete the role and remove it from users, groups, and composite
 #### Scenario: Unknown target
 - **WHEN** the role, client, or related item does not exist
 - **THEN** the response is 404
+
+#### Scenario: Protected role
+- **WHEN** the role is the `admin` role of the master realm, or the realm's default role
+- **THEN** the response is 400 and the role stays
 
 ### Requirement: List composites of a client role
 `GET /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites`
@@ -152,6 +164,14 @@ The system SHALL make the role composite by adding the listed roles as children.
 - **WHEN** the role, client, or related item does not exist
 - **THEN** the response is 404
 
+#### Scenario: Cycle
+- **WHEN** a listed role is the role itself, or already has the role among its composites
+- **THEN** the response is 400 and nothing is added
+
+#### Scenario: Invalid request
+- **WHEN** the body is not an array of roles with ids, or lists more than 1000
+- **THEN** the response is 400
+
 ### Requirement: Remove composites from a client role
 `DELETE /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites`
 
@@ -168,6 +188,10 @@ The system SHALL remove the listed roles from the role's children.
 #### Scenario: Unknown target
 - **WHEN** the role, client, or related item does not exist
 - **THEN** the response is 404
+
+#### Scenario: Invalid request
+- **WHEN** the body is not an array of roles with ids, or lists more than 1000
+- **THEN** the response is 400
 
 ### Requirement: List client-level composites of a client role
 `GET /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites/clients/{targetClientUuid}`
