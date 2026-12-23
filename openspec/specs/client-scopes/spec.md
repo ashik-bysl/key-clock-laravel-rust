@@ -25,14 +25,18 @@ The system SHALL create a client scope from the representation. The name MUST be
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
-- **THEN** the response is 201 and the scope exists
+- **THEN** the response is 201 with a `Location` header and an empty body, and the scope exists
+
+#### Scenario: Invalid request
+- **WHEN** the body is not a JSON object, the name is missing or invalid, the protocol is not `openid-connect` or `saml`, or a description, id or attribute is invalid
+- **THEN** the response is 400
 
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage client scopes
 - **THEN** the response is 403
 
 #### Scenario: Duplicate name
-- **WHEN** a client scope with the name already exists
+- **WHEN** another client scope of the realm has the name, or a created scope uses an id already taken
 - **THEN** the response is 409
 
 ### Requirement: Get a client scope
@@ -43,6 +47,10 @@ The system SHALL return the client scope.
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
 - **THEN** the response is 200 with the scope
+
+#### Scenario: Unknown scope
+- **WHEN** the realm has no client scope with the id
+- **THEN** the response is 404
 
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot view client scopes
@@ -61,12 +69,16 @@ The system SHALL update the client scope from the representation.
 - **WHEN** the representation is invalid
 - **THEN** the response is 400
 
+#### Scenario: Unknown scope
+- **WHEN** the realm has no client scope with the id
+- **THEN** the response is 404
+
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage client scopes
 - **THEN** the response is 403
 
 #### Scenario: Duplicate name
-- **WHEN** a client scope with the name already exists
+- **WHEN** another client scope of the realm has the name, or a created scope uses an id already taken
 - **THEN** the response is 409
 
 ### Requirement: Delete a client scope
@@ -76,11 +88,11 @@ The system SHALL delete the client scope.
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
-- **THEN** the response is 204 and the scope no longer exists
+- **THEN** the response is 204 and the scope no longer exists, with its attributes, mappers, role mappings and every assignment to a client, realm default or user consent
 
-#### Scenario: Invalid request
-- **WHEN** the scope cannot be deleted because it is in use or protected
-- **THEN** the response is 400
+#### Scenario: Unknown scope
+- **WHEN** the realm has no client scope with the id
+- **THEN** the response is 404
 
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage client scopes
@@ -110,14 +122,18 @@ The system SHALL create a client scope from the representation. The name MUST be
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
-- **THEN** the response is 201 and the scope exists
+- **THEN** the response is 201 with a `Location` header and an empty body, and the scope exists
+
+#### Scenario: Invalid request
+- **WHEN** the body is not a JSON object, the name is missing or invalid, the protocol is not `openid-connect` or `saml`, or a description, id or attribute is invalid
+- **THEN** the response is 400
 
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage client scopes
 - **THEN** the response is 403
 
 #### Scenario: Duplicate name
-- **WHEN** a client scope with the name already exists
+- **WHEN** another client scope of the realm has the name, or a created scope uses an id already taken
 - **THEN** the response is 409
 
 ### Requirement: Get a client scope via the legacy alias
@@ -128,6 +144,10 @@ The system SHALL return the client scope (legacy alias of `/client-scopes`).
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
 - **THEN** the response is 200 with the scope
+
+#### Scenario: Unknown scope
+- **WHEN** the realm has no client scope with the id
+- **THEN** the response is 404
 
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot view client scopes
@@ -146,12 +166,16 @@ The system SHALL update the client scope from the representation (legacy alias o
 - **WHEN** the representation is invalid
 - **THEN** the response is 400
 
+#### Scenario: Unknown scope
+- **WHEN** the realm has no client scope with the id
+- **THEN** the response is 404
+
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage client scopes
 - **THEN** the response is 403
 
 #### Scenario: Duplicate name
-- **WHEN** a client scope with the name already exists
+- **WHEN** another client scope of the realm has the name, or a created scope uses an id already taken
 - **THEN** the response is 409
 
 ### Requirement: Delete a client scope via the legacy alias
@@ -161,11 +185,11 @@ The system SHALL delete the client scope (legacy alias of `/client-scopes`).
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
-- **THEN** the response is 204 and the scope no longer exists
+- **THEN** the response is 204 and the scope no longer exists, with its attributes, mappers, role mappings and every assignment to a client, realm default or user consent
 
-#### Scenario: Invalid request
-- **WHEN** the scope cannot be deleted because it is in use or protected
-- **THEN** the response is 400
+#### Scenario: Unknown scope
+- **WHEN** the realm has no client scope with the id
+- **THEN** the response is 404
 
 #### Scenario: Caller lacks permission
 - **WHEN** the caller cannot manage client scopes
