@@ -582,25 +582,25 @@ async fn effective_roles_can_include_attributes(app: Application) -> laravel::Re
 
     let base = "/admin/realms/acme/users/u1/role-mappings/realm";
     let full = app
-        .get(&format!("{base}/composite?briefRepresentation=false"))
+        .get(format!("{base}/composite?briefRepresentation=false"))
         .token(&token)
         .await
         .json();
     assert_eq!(full[0]["attributes"]["team"], json!(["red"]));
 
     let available = app
-        .get(&format!("{base}/available?briefRepresentation=false"))
+        .get(format!("{base}/available?briefRepresentation=false"))
         .token(&token)
         .await
         .json();
     assert_eq!(available[0]["attributes"], json!({}));
 
     for path in ["composite", "available"] {
-        app.get(&format!("/admin/realms/acme/users/missing/role-mappings/realm/{path}"))
+        app.get(format!("/admin/realms/acme/users/missing/role-mappings/realm/{path}"))
             .token(&token)
             .await
             .assert_status(404);
-        app.get(&format!("{base}/{path}")).await.assert_status(401);
+        app.get(format!("{base}/{path}")).await.assert_status(401);
     }
 
     Ok(())
