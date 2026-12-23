@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use laravel::db::{self, col};
 use serde_json::{Map, Value, json};
 
-use crate::models::{ClientScope, ProtocolMapper};
+use crate::actions::protocol_mappers::owner::OwnerKind;
+use crate::actions::protocol_mappers::representation::mappers_by_owner;
+use crate::models::ClientScope;
 
 pub async fn scope_json(scope: &ClientScope) -> laravel::Result<Value> {
     scopes_json(std::slice::from_ref(scope))
@@ -73,64 +75,7 @@ pub async fn attributes_for(ids: &[String]) -> laravel::Result<HashMap<String, M
 }
 
 async fn mappers_for(scope_ids: &[String]) -> laravel::Result<HashMap<String, Vec<Value>>> {
-    #[derive(db::FromRow)]
-    struct Config {
-        protocol_mapper_id: String,
-        name: String,
-        value: Option<String>,
-    }
-
-    let mut mappers: Vec<ProtocolMapper> = Vec::new();
-
-    for chunk in scope_ids.chunks(1000) {
-        mappers.extend(
-            ProtocolMapper::query()
-                .filter(ProtocolMapper::client_scope_id.is_in(chunk))
-                .order_by("name")
-                .order_by("id")
-                .get()
-                .await?,
-        );
-    }
-
-    let mapper_ids: Vec<String> = mappers.iter().map(|mapper| mapper.id.clone()).collect();
-    let mut configs: HashMap<String, Map<String, Value>> = HashMap::new();
-
-    for chunk in mapper_ids.chunks(1000) {
-        let rows: Vec<Config> = db::table("protocol_mapper_config")
-            .filter(col("protocol_mapper_id").is_in(chunk))
-            .order_by("name")
-            .get()
-            .await?;
-
-        for row in rows {
-            if let Some(value) = row.value {
-                configs
-                    .entry(row.protocol_mapper_id)
-                    .or_default()
-                    .insert(row.name, Value::String(value));
-            }
-        }
-    }
-
-    let mut by_scope: HashMap<String, Vec<Value>> = HashMap::new();
-
-    for mapper in mappers {
-        let Some(scope_id) = mapper.client_scope_id.clone() else {
-            continue;
-        };
-
-        by_scope.entry(scope_id).or_default().push(json!({
-            "id": mapper.id,
-            "name": mapper.name,
-            "protocol": mapper.protocol,
-            "protocolMapper": mapper.protocol_mapper_name,
-            "consentRequired": false,
-            "config": Value::Object(configs.remove(&mapper.id).unwrap_or_default()),
-        }));
-    }
-
-    Ok(by_scope)
+    mappers_by_owner(OwnerKind::Scope, scope_ids).await
 }
 
 const MOST_ATTRIBUTES: usize = 200;

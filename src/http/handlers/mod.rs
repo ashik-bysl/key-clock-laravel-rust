@@ -1,3 +1,6 @@
+pub mod client_protocol_mapper_batches;
+pub mod client_protocol_mappers;
+pub mod client_protocol_mappers_by_protocol;
 pub mod client_role_composites;
 pub mod client_role_holders;
 pub mod client_roles;
@@ -16,6 +19,9 @@ pub mod realm_sessions;
 pub mod realms;
 pub mod role_composites_by_id;
 pub mod roles_by_id;
+pub mod scope_protocol_mapper_batches;
+pub mod scope_protocol_mappers;
+pub mod scope_protocol_mappers_by_protocol;
 pub mod token;
 pub mod user_client_role_mappings;
 pub mod user_password;
