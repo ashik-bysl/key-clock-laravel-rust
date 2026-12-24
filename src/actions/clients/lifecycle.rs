@@ -11,10 +11,18 @@ use crate::models::{Client, Realm};
 const SECRET_LENGTH: usize = 32;
 const SECRET_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
+/// How an update ended before it left the transaction.
+enum Step {
+    Saved,
+    Refused,
+    Gone,
+}
+
 pub enum ClientOutcome {
     Saved(String),
     IdUsed,
     NeedsConfidential,
+    Gone,
 }
 
 pub async fn create_client(realm: &Realm, body: &Map<String, Value>) -> laravel::Result<ClientOutcome> {
@@ -179,14 +187,17 @@ pub async fn update_client(
         let row = || db::table("client").filter(col("id").eq(client.id.as_str()));
 
         let authorization = flag("authorizationServicesEnabled");
+        let removes_server = authorization == Some(false) && has_server(&client.id).await?;
         let makes_unconfidential = flag("publicClient") == Some(true) || flag("bearerOnly") == Some(true);
 
-        if authorization.is_some() || makes_unconfidential {
-            lock_realm(&realm.id).await?;
+        if authorization == Some(true) || removes_server || makes_unconfidential {
+            if !lock_realm(&realm.id).await? {
+                return Ok(Step::Gone);
+            }
 
-            let current = client_in_realm(&realm.id, &client.id)
-                .await?
-                .unwrap_or_else(|| client.clone());
+            let Some(current) = client_in_realm(&realm.id, &client.id).await? else {
+                return Ok(Step::Gone);
+            };
             let unconfidential = flag("publicClient").unwrap_or(current.public_client)
                 || flag("bearerOnly").unwrap_or(current.bearer_only);
             let enabled = match authorization {
@@ -195,7 +206,7 @@ pub async fn update_client(
             };
 
             if enabled && unconfidential {
-                return Ok(false);
+                return Ok(Step::Refused);
             }
         }
 
@@ -306,13 +317,14 @@ pub async fn update_client(
             None => {}
         }
 
-        Ok(true)
+        Ok(Step::Saved)
     })
     .await;
 
     match saved {
-        Ok(true) => Ok(ClientOutcome::Saved(client.id.clone())),
-        Ok(false) => Ok(ClientOutcome::NeedsConfidential),
+        Ok(Step::Saved) => Ok(ClientOutcome::Saved(client.id.clone())),
+        Ok(Step::Refused) => Ok(ClientOutcome::NeedsConfidential),
+        Ok(Step::Gone) => Ok(ClientOutcome::Gone),
         Err(error)
             if db::is_unique_violation(&error)
                 && match &new_client_id {

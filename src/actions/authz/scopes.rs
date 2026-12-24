@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use super::resource_server::has_server;
 use crate::actions::clients::lookup::client_in_realm;
 use crate::actions::groups::search::page;
-use crate::actions::realms::lifecycle::lock_realm;
+use crate::actions::realms::lifecycle::{lock_realm, purge};
 use crate::models::ResourceServerScope;
 
 const LONGEST: usize = 255;
@@ -175,7 +175,7 @@ pub async fn update_scope(
     .await
 }
 
-/// Deletes the scope and its links to resources and permissions; those stay.
+/// Deletes the scope, its links to resources and permissions, and any permission ticket naming it; those stay.
 pub async fn delete_scope(realm_id: &str, client_id: &str, scope_id: &str) -> laravel::Result<ScopeOutcome> {
     db::transaction(async |_| {
         if !server_exists(realm_id, client_id).await? {
@@ -186,16 +186,7 @@ pub async fn delete_scope(realm_id: &str, client_id: &str, scope_id: &str) -> la
             return Ok(ScopeOutcome::NoScope);
         };
 
-        for table in ["resource_scope", "scope_policy"] {
-            db::table(table)
-                .filter(col("scope_id").eq(scope.id.as_str()))
-                .delete()
-                .await?;
-        }
-        db::table("resource_server_scope")
-            .filter(col("id").eq(scope.id.as_str()))
-            .delete()
-            .await?;
+        purge("resource_server_scope", "id", &scope.id).await?;
 
         Ok(ScopeOutcome::Saved(scope))
     })

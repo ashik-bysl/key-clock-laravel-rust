@@ -117,7 +117,7 @@ The system SHALL delete the scope and detach it from resources and permissions.
 
 #### Scenario: Links only
 - **WHEN** a scope is deleted
-- **THEN** only its links to resources and permissions are removed; the resources, the policies and the links of other scopes stay
+- **THEN** its links to resources and permissions, and any permission ticket naming it, are removed; the resources, the policies and the links of other scopes stay
 
 #### Scenario: Unknown scope
 - **WHEN** the scope is not in the resource server

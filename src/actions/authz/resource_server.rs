@@ -43,6 +43,10 @@ pub async fn enable(client_id: &str) -> laravel::Result<()> {
 
 /// Removes the resource server with everything under it.
 pub async fn disable(client_id: &str) -> laravel::Result<()> {
+    if !has_server(client_id).await? {
+        return Ok(());
+    }
+
     purge("resource_server", "id", client_id).await
 }
 

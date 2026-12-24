@@ -94,6 +94,7 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
         )),
         ClientOutcome::IdUsed => Ok(admin_error(409, "Client already exists.")),
         ClientOutcome::NeedsConfidential => Ok(admin_error(400, "Authorization services need a confidential client.")),
+        ClientOutcome::Gone => Ok(admin_error(404, "Client not found.")),
     }
 }
 
@@ -130,6 +131,7 @@ pub async fn update(
         ClientOutcome::Saved(_) => Ok(NoContent.into_response()),
         ClientOutcome::IdUsed => Ok(admin_error(409, "Client already exists.")),
         ClientOutcome::NeedsConfidential => Ok(admin_error(400, "Authorization services need a confidential client.")),
+        ClientOutcome::Gone => Ok(admin_error(404, "Client not found.")),
     }
 }
 

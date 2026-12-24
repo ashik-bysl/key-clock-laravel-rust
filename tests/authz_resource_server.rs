@@ -833,6 +833,14 @@ async fn deleting_a_scope_detaches_it_and_keeps_resources_and_policies(app: Appl
     link("resource_scope", ("resource_id", "r1"), ("scope_id", "s2")).await?;
     link("scope_policy", ("scope_id", "s1"), ("policy_id", "p1")).await?;
     link("scope_policy", ("scope_id", "s2"), ("policy_id", "p1")).await?;
+    for (id, scope) in [("t1", "s1"), ("t2", "s2")] {
+        db::table("resource_server_perm_ticket")
+            .insert(values! {
+                id: id, owner: "o", requester: "q", created_timestamp: 1_i64,
+                resource_id: "r1", scope_id: scope, resource_server_id: "c1"
+            })
+            .await?;
+    }
 
     app.delete(format!("{}/s1", scopes_path("c1")))
         .token(&token)
@@ -843,6 +851,12 @@ async fn deleting_a_scope_detaches_it_and_keeps_resources_and_policies(app: Appl
     assert_eq!(count_where("scope_policy", "scope_id", "s1").await?, 0);
     assert_eq!(count_where("resource_scope", "scope_id", "s2").await?, 1);
     assert_eq!(count_where("scope_policy", "scope_id", "s2").await?, 1);
+    assert_eq!(
+        count_where("resource_server_perm_ticket", "id", "t1").await?,
+        0,
+        "a ticket for the scope goes"
+    );
+    assert_eq!(count_where("resource_server_perm_ticket", "id", "t2").await?, 1);
     assert_eq!(count_where("resource_server_resource", "id", "r1").await?, 1);
     assert_eq!(count_where("resource_server_policy", "id", "p1").await?, 1);
     let resources = app
@@ -1017,6 +1031,22 @@ async fn invalid_scopes_are_400(app: Application) -> laravel::Result<()> {
         .json(json!({"name": "é".repeat(255), "displayName": "d".repeat(255)}))
         .await;
     edge.assert_status(201);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn enabling_the_flag_on_a_vanished_client_creates_nothing(_app: Application) -> laravel::Result<()> {
+    let acme = realm_row("acme").await?;
+    let client = client_row(&acme, "c1").await?;
+    db::table("client").filter(db::col("id").eq("c1")).delete().await?;
+    let body = json!({"authorizationServicesEnabled": true});
+    let body = body.as_object().expect("an object");
+
+    let outcome = app::actions::clients::lifecycle::update_client(&acme, &client, body).await?;
+
+    assert!(matches!(outcome, app::actions::clients::lifecycle::ClientOutcome::Gone));
+    assert_eq!(count_where("resource_server", "id", "c1").await?, 0);
 
     Ok(())
 }
