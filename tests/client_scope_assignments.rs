@@ -226,3 +226,290 @@ async fn foreign_clients_and_scopes_are_404_on_reads(app: Application) -> larave
 
     Ok(())
 }
+
+async fn rows(client: &str, scope: &str) -> laravel::Result<u64> {
+    db::table("client_scope_client")
+        .filter(db::col("client_id").eq(client))
+        .filter(db::col("scope_id").eq(scope))
+        .count()
+        .await
+}
+
+async fn flag_of(client: &str, scope: &str) -> laravel::Result<Option<bool>> {
+    let flags: Vec<bool> = db::table("client_scope_client")
+        .filter(db::col("client_id").eq(client))
+        .filter(db::col("scope_id").eq(scope))
+        .pluck("default_scope")
+        .await?;
+
+    Ok(flags.first().copied())
+}
+
+fn url(client: &str, kind: &str, scope: &str) -> String {
+    format!("/admin/realms/acme/clients/{client}/{kind}-client-scopes/{scope}")
+}
+
+#[laravel::test]
+async fn an_admin_assigns_and_removes_scopes(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", Some("openid-connect"), None).await?;
+    scope_row(&acme, "s2", "email", Some("openid-connect"), None).await?;
+
+    let put = app.put(url("c1", "default", "s1")).token(&token).await;
+    put.assert_status(204);
+    assert_eq!(put.text(), "");
+    app.put(url("c1", "optional", "s2"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(flag_of("c1", "s1").await?, Some(true));
+    assert_eq!(flag_of("c1", "s2").await?, Some(false));
+
+    let defaults = app
+        .get("/admin/realms/acme/clients/c1/default-client-scopes")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(names(&defaults), ["profile"]);
+    let optional = app
+        .get("/admin/realms/acme/clients/c1/optional-client-scopes")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(names(&optional), ["email"]);
+    let available = app
+        .get("/admin/realms/acme/clients/c1/available-client-scopes")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(available, json!([]));
+
+    let gone = app.delete(url("c1", "default", "s1")).token(&token).await;
+    gone.assert_status(204);
+    assert_eq!(gone.text(), "");
+    app.delete(url("c1", "optional", "s2"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(rows("c1", "s1").await? + rows("c1", "s2").await?, 0);
+    let available = app
+        .get("/admin/realms/acme/clients/c1/available-client-scopes")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(names(&available), ["email", "profile"]);
+
+    app.put(url("c1", "default", "s1")).await.assert_status(401);
+    app.delete(url("c1", "default", "s1")).await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn assigning_is_idempotent_and_switches_the_flag(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&acme, "c2", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", Some("openid-connect"), None).await?;
+    assign("c2", "s1", true).await?;
+
+    for _ in 0..2 {
+        app.put(url("c1", "default", "s1"))
+            .token(&token)
+            .await
+            .assert_status(204);
+        assert_eq!(rows("c1", "s1").await?, 1);
+        assert_eq!(flag_of("c1", "s1").await?, Some(true));
+    }
+
+    app.put(url("c1", "optional", "s1"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(rows("c1", "s1").await?, 1);
+    assert_eq!(flag_of("c1", "s1").await?, Some(false));
+    let defaults = app
+        .get("/admin/realms/acme/clients/c1/default-client-scopes")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(defaults, json!([]));
+
+    app.put(url("c1", "default", "s1"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(rows("c1", "s1").await?, 1);
+    assert_eq!(flag_of("c1", "s1").await?, Some(true));
+    assert_eq!(flag_of("c2", "s1").await?, Some(true), "another client is untouched");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn scopes_must_match_the_protocol_of_the_client(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "oidc", Some("openid-connect")).await?;
+    client_row(&acme, "plain", None).await?;
+    client_row(&acme, "saml", Some("saml")).await?;
+    scope_row(&acme, "so", "oidc scope", Some("openid-connect"), None).await?;
+    scope_row(&acme, "sn", "no protocol", None, None).await?;
+    scope_row(&acme, "ss", "saml scope", Some("saml"), None).await?;
+
+    for (client, scope, status) in [
+        ("oidc", "so", 204),
+        ("oidc", "sn", 204),
+        ("oidc", "ss", 400),
+        ("plain", "so", 204),
+        ("plain", "ss", 400),
+        ("saml", "ss", 204),
+        ("saml", "so", 400),
+        ("saml", "sn", 400),
+    ] {
+        for kind in ["default", "optional"] {
+            let response = app.put(url(client, kind, scope)).token(&token).await;
+            assert_eq!(response.status(), status, "{client} {kind} {scope}");
+
+            if status == 400 {
+                assert_eq!(response.json()["errorMessage"], "Protocol does not match the client.");
+                assert_eq!(rows(client, scope).await?, 0);
+            }
+        }
+    }
+
+    let available = app
+        .get("/admin/realms/acme/clients/saml/available-client-scopes")
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(available, json!([]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn removing_follows_the_route_flag(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", Some("openid-connect"), None).await?;
+    scope_row(&acme, "s2", "email", Some("openid-connect"), None).await?;
+    assign("c1", "s1", true).await?;
+
+    let wrong = app.delete(url("c1", "optional", "s1")).token(&token).await;
+    wrong.assert_status(404);
+    assert_eq!(wrong.json()["errorMessage"], "Client scope not assigned.");
+    assert_eq!(flag_of("c1", "s1").await?, Some(true));
+
+    let unassigned = app.delete(url("c1", "default", "s2")).token(&token).await;
+    unassigned.assert_status(404);
+    assert_eq!(unassigned.json()["errorMessage"], "Client scope not assigned.");
+
+    let unknown = app.delete(url("c1", "default", "nope")).token(&token).await;
+    unknown.assert_status(404);
+    assert_eq!(unknown.json()["errorMessage"], "Client scope not found.");
+
+    app.delete(url("c1", "default", "s1"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    app.delete(url("c1", "default", "s1"))
+        .token(&token)
+        .await
+        .assert_status(404);
+    assert_eq!(rows("c1", "s1").await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn foreign_clients_and_scopes_are_404_on_writes(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&other, "c9", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", Some("openid-connect"), None).await?;
+    scope_row(&other, "s9", "outsider", Some("openid-connect"), None).await?;
+    assign("c9", "s9", true).await?;
+    let long = "x".repeat(4000);
+
+    for kind in ["default", "optional"] {
+        for scope in ["s9", "c1", "%00", "missing", long.as_str()] {
+            for response in [
+                app.put(url("c1", kind, scope)).token(&token).await,
+                app.delete(url("c1", kind, scope)).token(&token).await,
+            ] {
+                response.assert_status(404);
+                assert_eq!(
+                    response.json()["errorMessage"],
+                    "Client scope not found.",
+                    "{kind} {scope}"
+                );
+            }
+        }
+
+        for client in ["c9", "s1", "%00", "missing"] {
+            for response in [
+                app.put(url(client, kind, "s1")).token(&token).await,
+                app.delete(url(client, kind, "s1")).token(&token).await,
+            ] {
+                response.assert_status(404);
+                assert_eq!(response.json()["errorMessage"], "Client not found.", "{kind} {client}");
+            }
+        }
+
+        let missing = app
+            .put(format!("/admin/realms/missing/clients/c1/{kind}-client-scopes/s1"))
+            .token(&token)
+            .await;
+        missing.assert_status(404);
+        assert_eq!(missing.json()["errorMessage"], "Realm not found.");
+    }
+
+    assert_eq!(rows("c1", "s1").await?, 0);
+    assert_eq!(rows("c9", "s9").await?, 1);
+    assert_eq!(rows("c1", "s9").await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_scope_or_a_client_removes_assignments(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&acme, "c2", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", Some("openid-connect"), None).await?;
+    scope_row(&acme, "s2", "email", Some("openid-connect"), None).await?;
+    for client in ["c1", "c2"] {
+        app.put(url(client, "default", "s1"))
+            .token(&token)
+            .await
+            .assert_status(204);
+        app.put(url(client, "optional", "s2"))
+            .token(&token)
+            .await
+            .assert_status(204);
+    }
+
+    app.delete("/admin/realms/acme/clients/c1")
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(rows("c1", "s1").await? + rows("c1", "s2").await?, 0);
+    assert_eq!(rows("c2", "s1").await?, 1, "another client keeps its assignment");
+
+    app.delete("/admin/realms/acme/client-scopes/s1")
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(rows("c2", "s1").await?, 0);
+    assert_eq!(rows("c2", "s2").await?, 1, "another scope keeps its assignment");
+
+    Ok(())
+}

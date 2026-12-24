@@ -434,6 +434,22 @@ pub fn routes(route: &mut Router) {
                 "/realms/{realm}/clients/{client-uuid}/optional-client-scopes",
                 client_optional_scopes::index,
             );
+            route.put(
+                "/realms/{realm}/clients/{client-uuid}/default-client-scopes/{clientScopeId}",
+                client_default_scopes::update,
+            );
+            route.delete(
+                "/realms/{realm}/clients/{client-uuid}/default-client-scopes/{clientScopeId}",
+                client_default_scopes::destroy,
+            );
+            route.put(
+                "/realms/{realm}/clients/{client-uuid}/optional-client-scopes/{clientScopeId}",
+                client_optional_scopes::update,
+            );
+            route.delete(
+                "/realms/{realm}/clients/{client-uuid}/optional-client-scopes/{clientScopeId}",
+                client_optional_scopes::destroy,
+            );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);
             route.delete("/realms/{realm}/users/{user-id}", users::destroy);
