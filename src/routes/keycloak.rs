@@ -4,8 +4,9 @@ use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
-    client_available_scopes, client_default_scopes, client_optional_scopes, client_protocol_mapper_batches,
-    client_protocol_mappers, client_protocol_mappers_by_protocol, client_role_composites, client_role_holders,
+    authz_scope_links, authz_scope_search, authz_scopes, client_available_scopes, client_default_scopes,
+    client_optional_scopes, client_protocol_mapper_batches, client_protocol_mappers,
+    client_protocol_mappers_by_protocol, client_role_composites, client_role_holders,
     client_role_scope_mappings_of_client_scopes, client_role_scope_mappings_of_clients, client_roles, client_scopes,
     clients, group_children, group_client_role_mappings, group_realm_role_mappings, group_role_mappings, groups,
     identity_provider_mapper_types, identity_provider_mappers, identity_providers, realm_logout, realm_role_composites,
@@ -496,6 +497,26 @@ pub fn routes(route: &mut Router) {
             route.put(
                 "/realms/{realm}/clients/{client-uuid}/authz/resource-server",
                 resource_server::update,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope",
+                authz_scopes::index,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/search",
+                authz_scope_search::index,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}",
+                authz_scopes::show,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}/resources",
+                authz_scope_links::resources,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}/permissions",
+                authz_scope_links::permissions,
             );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);

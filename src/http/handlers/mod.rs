@@ -1,3 +1,6 @@
+pub mod authz_scope_links;
+pub mod authz_scope_search;
+pub mod authz_scopes;
 pub mod client_available_scopes;
 pub mod client_default_scopes;
 pub mod client_optional_scopes;

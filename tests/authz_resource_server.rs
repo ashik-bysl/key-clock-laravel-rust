@@ -64,6 +64,56 @@ async fn scope_row(server: &str, id: &str, name: &str) -> laravel::Result<()> {
     Ok(())
 }
 
+async fn scope_with(
+    server: &str,
+    id: &str,
+    name: &str,
+    icon: Option<&str>,
+    display: Option<&str>,
+) -> laravel::Result<()> {
+    db::table("resource_server_scope")
+        .insert(values! { id: id, name: name, resource_server_id: server, icon_uri: icon, display_name: display })
+        .await?;
+
+    Ok(())
+}
+
+async fn resource_row(server: &str, id: &str, name: &str) -> laravel::Result<()> {
+    db::table("resource_server_resource")
+        .insert(values! { id: id, name: name, owner: server, resource_server_id: server })
+        .await?;
+
+    Ok(())
+}
+
+async fn policy_row(server: &str, id: &str, name: &str, kind: &str) -> laravel::Result<()> {
+    db::table("resource_server_policy")
+        .insert(values! { id: id, name: name, type: kind, resource_server_id: server })
+        .await?;
+
+    Ok(())
+}
+
+async fn link(table: &str, left: (&str, &str), right: (&str, &str)) -> laravel::Result<()> {
+    db::table(table)
+        .insert(db::Values::new().set(left.0, left.1).set(right.0, right.1))
+        .await?;
+
+    Ok(())
+}
+
+fn scopes_path(client: &str) -> String {
+    format!("{}/scope", server_path(client))
+}
+
+fn names_of(list: &Value) -> Vec<String> {
+    list.as_array()
+        .expect("a list")
+        .iter()
+        .map(|item| item["name"].as_str().expect("a name").to_string())
+        .collect()
+}
+
 async fn count_where(table: &str, column: &str, value: &str) -> laravel::Result<u64> {
     db::table(table).filter(db::col(column).eq(value)).count().await
 }
@@ -399,6 +449,253 @@ async fn invalid_scopes_and_settings_are_400_on_the_server(app: Application) -> 
         assert_eq!(response.status(), 400, "{value}");
     }
     assert_eq!(client_flag(&app, &token, "c1").await, json!(true));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_lists_authorization_scopes(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1").await?;
+    client_row(&acme, "c2").await?;
+    server_row("c1").await?;
+    server_row("c2").await?;
+    scope_with("c1", "s3", "Write", None, None).await?;
+    scope_with("c1", "s1", "read", Some("http://i/x.png"), Some("Reading")).await?;
+    scope_with("c1", "s2", "delete", None, None).await?;
+    scope_with("c2", "s9", "outsider", None, None).await?;
+
+    let list = |query: &'static str| {
+        let app = &app;
+        let token = &token;
+
+        async move {
+            let response = app.get(format!("{}{query}", scopes_path("c1"))).token(token).await;
+            response.assert_status(200);
+            response.json()
+        }
+    };
+
+    let all = list("").await;
+    assert_eq!(names_of(&all), ["delete", "read", "Write"]);
+    assert_eq!(all[0], json!({"id": "s2", "name": "delete"}));
+    assert_eq!(
+        all[1],
+        json!({"id": "s1", "name": "read", "iconUri": "http://i/x.png", "displayName": "Reading"})
+    );
+    assert_eq!(names_of(&list("?name=RE").await), ["read"]);
+    assert_eq!(names_of(&list("?name=e").await), ["delete", "read", "Write"]);
+    assert_eq!(names_of(&list("?scopeId=s3").await), ["Write"]);
+    assert_eq!(names_of(&list("?scopeId=s9").await), Vec::<String>::new());
+    assert_eq!(names_of(&list("?first=1&max=1").await), ["read"]);
+    assert_eq!(names_of(&list("?first=5&max=1").await), Vec::<String>::new());
+    assert_eq!(names_of(&list("?first=-1&max=abc").await).len(), 3);
+    assert_eq!(names_of(&list("?max=0").await).len(), 3);
+    assert_eq!(list("?name=nothing").await, json!([]));
+
+    let nul = app.get(format!("{}?name=a%00b", scopes_path("c1"))).token(&token).await;
+    nul.assert_status(400);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_gets_and_searches_scopes(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1").await?;
+    client_row(&acme, "c2").await?;
+    server_row("c1").await?;
+    server_row("c2").await?;
+    scope_with("c1", "s1", "read", None, Some("Reading")).await?;
+    scope_with("c2", "s9", "read", None, None).await?;
+
+    let one = app.get(format!("{}/s1", scopes_path("c1"))).token(&token).await;
+    one.assert_status(200);
+    assert_eq!(
+        one.json(),
+        json!({"id": "s1", "name": "read", "displayName": "Reading"})
+    );
+
+    let found = app
+        .get(format!("{}/search?name=read", scopes_path("c1")))
+        .token(&token)
+        .await;
+    found.assert_status(200);
+    assert_eq!(found.json()["id"], "s1");
+
+    let other = app
+        .get(format!("{}/search?name=read", scopes_path("c2")))
+        .token(&token)
+        .await;
+    assert_eq!(other.json()["id"], "s9");
+
+    for name in ["rea", "READ", "nothing"] {
+        let none = app
+            .get(format!("{}/search?name={name}", scopes_path("c1")))
+            .token(&token)
+            .await;
+        none.assert_status(204);
+        assert_eq!(none.text(), "");
+    }
+
+    for query in ["", "?name=", "?other=read"] {
+        app.get(format!("{}/search{query}", scopes_path("c1")))
+            .token(&token)
+            .await
+            .assert_status(400);
+    }
+    app.get(format!("{}/search?name=a%00b", scopes_path("c1")))
+        .token(&token)
+        .await
+        .assert_status(400);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn scope_links_show_the_linked_resources_and_permissions(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1").await?;
+    server_row("c1").await?;
+    scope_row("c1", "s1", "read").await?;
+    scope_row("c1", "s2", "write").await?;
+    resource_row("c1", "r2", "zebra").await?;
+    resource_row("c1", "r1", "album").await?;
+    resource_row("c1", "r3", "other").await?;
+    db::table("resource_server_resource")
+        .filter(db::col("id").eq("r1"))
+        .update(
+            values! { type: "photo", icon_uri: "http://i/a.png", display_name: "Album", owner_managed_access: true },
+        )
+        .await?;
+    link("resource_uris", ("resource_id", "r1"), ("value", "/b")).await?;
+    link("resource_uris", ("resource_id", "r1"), ("value", "/a")).await?;
+    link("resource_scope", ("resource_id", "r1"), ("scope_id", "s1")).await?;
+    link("resource_scope", ("resource_id", "r2"), ("scope_id", "s1")).await?;
+    link("resource_scope", ("resource_id", "r3"), ("scope_id", "s2")).await?;
+    policy_row("c1", "p2", "write perm", "scope").await?;
+    policy_row("c1", "p1", "read perm", "scope").await?;
+    policy_row("c1", "p3", "res perm", "resource").await?;
+    policy_row("c1", "p4", "a role", "role").await?;
+    policy_row("c1", "p5", "other scope", "scope").await?;
+    db::table("resource_server_policy")
+        .filter(db::col("id").eq("p1"))
+        .update(values! { description: "reads", logic: 1_i16, decision_strategy: 2_i16 })
+        .await?;
+    for policy in ["p1", "p2", "p3", "p4"] {
+        link("scope_policy", ("scope_id", "s1"), ("policy_id", policy)).await?;
+    }
+    link("scope_policy", ("scope_id", "s2"), ("policy_id", "p5")).await?;
+
+    let resources = app
+        .get(format!("{}/s1/resources", scopes_path("c1")))
+        .token(&token)
+        .await;
+    resources.assert_status(200);
+    assert_eq!(
+        resources.json(),
+        json!([
+            {
+                "_id": "r1", "name": "album", "type": "photo", "icon_uri": "http://i/a.png",
+                "displayName": "Album", "ownerManagedAccess": true, "owner": {"id": "c1"},
+                "uris": ["/a", "/b"]
+            },
+            {"_id": "r2", "name": "zebra", "ownerManagedAccess": false, "owner": {"id": "c1"}}
+        ])
+    );
+
+    let permissions = app
+        .get(format!("{}/s1/permissions", scopes_path("c1")))
+        .token(&token)
+        .await;
+    permissions.assert_status(200);
+    assert_eq!(
+        permissions.json(),
+        json!([
+            {
+                "id": "p1", "name": "read perm", "description": "reads", "type": "scope",
+                "logic": "NEGATIVE", "decisionStrategy": "CONSENSUS"
+            },
+            {"id": "p3", "name": "res perm", "type": "resource", "logic": "POSITIVE", "decisionStrategy": "UNANIMOUS"},
+            {"id": "p2", "name": "write perm", "type": "scope", "logic": "POSITIVE", "decisionStrategy": "UNANIMOUS"}
+        ])
+    );
+
+    let empty = app
+        .get(format!("{}/s2/permissions", scopes_path("c1")))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(names_of(&empty), ["other scope"]);
+    scope_row("c1", "s3", "idle").await?;
+    for path in ["resources", "permissions"] {
+        let none = app.get(format!("{}/s3/{path}", scopes_path("c1"))).token(&token).await;
+        none.assert_status(200);
+        assert_eq!(none.json(), json!([]));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn foreign_clients_servers_and_scopes_are_404_on_scope_reads(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c1").await?;
+    client_row(&acme, "c2").await?;
+    client_row(&acme, "plain").await?;
+    client_row(&other, "c9").await?;
+    server_row("c1").await?;
+    server_row("c2").await?;
+    server_row("c9").await?;
+    scope_row("c1", "s1", "read").await?;
+    scope_row("c2", "s2", "mine").await?;
+    scope_row("c9", "s9", "outsider").await?;
+    let long = "x".repeat(4000);
+
+    for path in ["", "/search?name=read", "/s1", "/s1/resources", "/s1/permissions"] {
+        for client in ["c9", "%00", "missing", long.as_str()] {
+            let response = app.get(format!("{}{path}", scopes_path(client))).token(&token).await;
+            response.assert_status(404);
+            assert_eq!(response.json()["errorMessage"], "Client not found.", "{client} {path}");
+        }
+
+        let response = app.get(format!("{}{path}", scopes_path("plain"))).token(&token).await;
+        response.assert_status(404);
+        assert_eq!(response.json()["errorMessage"], "Resource server not found.", "{path}");
+
+        let missing = app
+            .get(format!(
+                "/admin/realms/missing/clients/c1/authz/resource-server/scope{path}"
+            ))
+            .token(&token)
+            .await;
+        missing.assert_status(404);
+        assert_eq!(missing.json()["errorMessage"], "Realm not found.");
+    }
+
+    for scope in ["s2", "s9", "c1", "%00", "missing", long.as_str()] {
+        for path in ["", "/resources", "/permissions"] {
+            let response = app
+                .get(format!("{}/{scope}{path}", scopes_path("c1")))
+                .token(&token)
+                .await;
+            response.assert_status(404);
+            assert_eq!(
+                response.json()["errorMessage"],
+                "Authorization scope not found.",
+                "{scope} {path}"
+            );
+        }
+    }
+
+    for path in ["", "/s1", "/s1/resources", "/s1/permissions"] {
+        app.get(format!("{}{path}", scopes_path("c1"))).await.assert_status(401);
+    }
 
     Ok(())
 }
