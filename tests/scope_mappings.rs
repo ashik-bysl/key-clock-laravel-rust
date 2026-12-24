@@ -276,14 +276,14 @@ async fn effective_scope_roles_follow_composites(app: Application) -> laravel::R
     composite("grandchild", "cr1").await?;
     composite("cr1", "via-client").await?;
     create!(KeycloakGroup {
-        id: "g1",
+        id: "o1",
         name: "team",
         realm_id: acme.id.clone(),
         parent_group: " "
     })
     .await?;
     db::table("group_role_mapping")
-        .insert(values! { role_id: "group-role", group_id: "g1" })
+        .insert(values! { role_id: "group-role", group_id: "o1" })
         .await?;
 
     map_to_client("o1", "direct").await?;
@@ -970,6 +970,87 @@ async fn deleting_an_owner_or_a_role_removes_scope_mappings(app: Application) ->
     assert_eq!(mapping_count(false, "w2").await?, 1);
     assert_eq!(mapping_count(false, "y1").await?, 1);
     assert_eq!(mapping_count(true, "x1").await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_client_with_full_scope_has_every_role_in_scope(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    create!(Client {
+        id: "f1",
+        client_id: "unrestricted",
+        realm_id: acme.id.clone(),
+        enabled: true,
+        full_scope_allowed: true,
+        protocol: "openid-connect"
+    })
+    .await?;
+    scope_row(&acme, "f1", "unrelated scope").await?;
+    client_row(&acme, "c2", "shop").await?;
+    role_row(&acme, "r1", "viewer").await?;
+    role_row(&acme, "r2", "editor").await?;
+    client_role_row(&acme, "c2", "cr1", "sell").await?;
+    map_to_client("f1", "r1").await?;
+
+    let client = "/admin/realms/acme/clients/f1/scope-mappings";
+    assert_eq!(
+        sorted(mapped_names(&app, &token, &format!("{client}/realm/composite")).await),
+        ["editor", "viewer"]
+    );
+    assert_eq!(
+        mapped_names(&app, &token, &format!("{client}/clients/c2/composite")).await,
+        ["sell"]
+    );
+    assert_eq!(
+        mapped_names(&app, &token, &format!("{client}/realm/available")).await,
+        ["editor"]
+    );
+    assert_eq!(mapped_names(&app, &token, &format!("{client}/realm")).await, ["viewer"]);
+
+    let scope = "/admin/realms/acme/client-scopes/f1/scope-mappings";
+    assert!(
+        mapped_names(&app, &token, &format!("{scope}/realm/composite"))
+            .await
+            .is_empty()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_restricted_client_has_its_own_roles_in_scope(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "f2", "restricted").await?;
+    client_row(&acme, "c2", "shop").await?;
+    role_row(&acme, "kid", "kid").await?;
+    role_row(&acme, "mapped", "mapped").await?;
+    role_row(&acme, "unrelated", "unrelated").await?;
+    client_role_row(&acme, "f2", "own", "own").await?;
+    client_role_row(&acme, "c2", "other", "other").await?;
+    composite("own", "kid").await?;
+    map_to_client("f2", "mapped").await?;
+
+    let client = "/admin/realms/acme/clients/f2/scope-mappings";
+    assert_eq!(
+        sorted(mapped_names(&app, &token, &format!("{client}/realm/composite")).await),
+        ["kid", "mapped"]
+    );
+    assert_eq!(
+        mapped_names(&app, &token, &format!("{client}/clients/f2/composite")).await,
+        ["own"]
+    );
+    assert!(
+        mapped_names(&app, &token, &format!("{client}/clients/c2/composite"))
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        mapped_names(&app, &token, &format!("{client}/clients/f2")).await.len(),
+        0
+    );
 
     Ok(())
 }

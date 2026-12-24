@@ -113,7 +113,7 @@ The system SHALL return the client's roles effective in the scope of a client, r
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
-- **THEN** the response is 200 including roles reached through composites and no roles inherited from groups
+- **THEN** the response is 200 including roles reached through composites and the client's own roles, with every role of the level when the client has full scope, and no roles inherited from groups
 
 #### Scenario: Unknown client of the roles
 - **WHEN** the realm has no client with the `{client}` id
@@ -202,7 +202,7 @@ The system SHALL return the realm roles effective in the scope of a client, reso
 
 #### Scenario: Success
 - **WHEN** a permitted caller sends a valid request
-- **THEN** the response is 200 including roles reached through composites and no roles inherited from groups
+- **THEN** the response is 200 including roles reached through composites and the client's own roles, with every role of the level when the client has full scope, and no roles inherited from groups
 
 #### Scenario: Unknown client
 - **WHEN** the realm has no client with the id
