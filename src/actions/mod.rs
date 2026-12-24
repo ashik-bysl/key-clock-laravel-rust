@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod client_scope_assignments;
 pub mod client_scopes;
 pub mod clients;
 pub mod groups;
