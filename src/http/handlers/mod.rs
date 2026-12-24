@@ -1,3 +1,6 @@
+pub mod authz_scope_links;
+pub mod authz_scope_search;
+pub mod authz_scopes;
 pub mod client_available_scopes;
 pub mod client_default_scopes;
 pub mod client_optional_scopes;
@@ -27,6 +30,7 @@ pub mod realm_role_scope_mappings_of_clients;
 pub mod realm_roles;
 pub mod realm_sessions;
 pub mod realms;
+pub mod resource_server;
 pub mod role_composites_by_id;
 pub mod roles_by_id;
 pub mod scope_mappings_of_client_scopes;

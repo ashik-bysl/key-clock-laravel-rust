@@ -2,16 +2,27 @@ use laravel::db::{self, col, values};
 use laravel::model::create;
 use serde_json::{Map, Value};
 
+use super::lookup::client_in_realm;
 use super::representation::{client_id_of, present, scalar_text};
+use crate::actions::authz::resource_server::{disable, enable, has_server};
 use crate::actions::realms::lifecycle::{lock_realm, purge};
 use crate::models::{Client, Realm};
 
 const SECRET_LENGTH: usize = 32;
 const SECRET_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
+/// How an update ended before it left the transaction.
+enum Step {
+    Saved,
+    Refused,
+    Gone,
+}
+
 pub enum ClientOutcome {
     Saved(String),
     IdUsed,
+    NeedsConfidential,
+    Gone,
 }
 
 pub async fn create_client(realm: &Realm, body: &Map<String, Value>) -> laravel::Result<ClientOutcome> {
@@ -31,6 +42,12 @@ pub async fn create_client(realm: &Realm, body: &Map<String, Value>) -> laravel:
     let number = |key: &str| present(body, key).and_then(Value::as_i64).map(|n| n as i32);
     let public_client = flag("publicClient", false);
     let bearer_only = flag("bearerOnly", false);
+    let authorization = flag("authorizationServicesEnabled", false);
+
+    if authorization && (public_client || bearer_only) {
+        return Ok(ClientOutcome::NeedsConfidential);
+    }
+
     let secret = if public_client || bearer_only {
         None
     } else {
@@ -70,6 +87,10 @@ pub async fn create_client(realm: &Realm, body: &Map<String, Value>) -> laravel:
         .await?;
 
         write_collections(&id, body).await?;
+
+        if authorization {
+            enable(&id).await?;
+        }
 
         Ok(id)
     })
@@ -164,6 +185,30 @@ pub async fn update_client(
 
     let saved = db::transaction(async |_| {
         let row = || db::table("client").filter(col("id").eq(client.id.as_str()));
+
+        let authorization = flag("authorizationServicesEnabled");
+        let removes_server = authorization == Some(false) && has_server(&client.id).await?;
+        let makes_unconfidential = flag("publicClient") == Some(true) || flag("bearerOnly") == Some(true);
+
+        if authorization == Some(true) || removes_server || makes_unconfidential {
+            if !lock_realm(&realm.id).await? {
+                return Ok(Step::Gone);
+            }
+
+            let Some(current) = client_in_realm(&realm.id, &client.id).await? else {
+                return Ok(Step::Gone);
+            };
+            let unconfidential = flag("publicClient").unwrap_or(current.public_client)
+                || flag("bearerOnly").unwrap_or(current.bearer_only);
+            let enabled = match authorization {
+                Some(enabled) => enabled,
+                None => has_server(&client.id).await?,
+            };
+
+            if enabled && unconfidential {
+                return Ok(Step::Refused);
+            }
+        }
 
         if let Some(id) = &new_client_id {
             row().update(values! { client_id: id.as_str() }).await?;
@@ -264,12 +309,22 @@ pub async fn update_client(
             row().update(values! { secret: generate_secret() }).await?;
         }
 
-        write_collections(&client.id, body).await
+        write_collections(&client.id, body).await?;
+
+        match authorization {
+            Some(true) => enable(&client.id).await?,
+            Some(false) => disable(&client.id).await?,
+            None => {}
+        }
+
+        Ok(Step::Saved)
     })
     .await;
 
     match saved {
-        Ok(()) => Ok(ClientOutcome::Saved(client.id.clone())),
+        Ok(Step::Saved) => Ok(ClientOutcome::Saved(client.id.clone())),
+        Ok(Step::Refused) => Ok(ClientOutcome::NeedsConfidential),
+        Ok(Step::Gone) => Ok(ClientOutcome::Gone),
         Err(error)
             if db::is_unique_violation(&error)
                 && match &new_client_id {

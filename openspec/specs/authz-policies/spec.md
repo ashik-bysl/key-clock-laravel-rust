@@ -34,6 +34,8 @@ The system SHALL create a policy from the representation.
 ### Requirement: Evaluate policies
 `POST /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/policy/evaluate`
 
+**Not built.** The route is not served: it needs a policy evaluation engine.
+
 The system SHALL evaluate policies for the identity, resources, and scopes in the body and return the decision, without changing data.
 
 #### Scenario: Success

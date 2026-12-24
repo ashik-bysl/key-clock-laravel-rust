@@ -1,6 +1,7 @@
 use laravel::db::{self, col};
 use serde_json::{Map, Value, json};
 
+use crate::actions::authz::resource_server::has_server;
 use crate::models::Client;
 
 pub async fn client_json(client: &Client) -> laravel::Result<Value> {
@@ -47,6 +48,10 @@ pub async fn client_json(client: &Client) -> laravel::Result<Value> {
         out.insert(key.to_string(), json!(flag));
     }
 
+    out.insert(
+        "authorizationServicesEnabled".to_string(),
+        json!(has_server(&client.id).await?),
+    );
     out.insert(
         "redirectUris".to_string(),
         json!(values_of("redirect_uris", &client.id).await?),
@@ -104,7 +109,7 @@ pub const TEXT_FIELDS: [&str; 9] = [
     "clientId",
 ];
 
-pub const FLAG_FIELDS: [&str; 12] = [
+pub const FLAG_FIELDS: [&str; 13] = [
     "enabled",
     "alwaysDisplayInConsole",
     "bearerOnly",
@@ -117,6 +122,7 @@ pub const FLAG_FIELDS: [&str; 12] = [
     "frontchannelLogout",
     "fullScopeAllowed",
     "surrogateAuthRequired",
+    "authorizationServicesEnabled",
 ];
 
 pub fn validate(body: &Value) -> Result<(), String> {
