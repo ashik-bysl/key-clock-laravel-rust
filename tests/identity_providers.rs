@@ -642,3 +642,338 @@ async fn foreign_and_odd_aliases_are_404_and_encoded_on_writes(app: Application)
 
     Ok(())
 }
+
+const OIDC_TYPES: [&str; 6] = [
+    "hardcoded-attribute-idp-mapper",
+    "hardcoded-role-idp-mapper",
+    "hardcoded-user-session-attribute-idp-mapper",
+    "oidc-role-idp-mapper",
+    "oidc-user-attribute-idp-mapper",
+    "oidc-username-idp-mapper",
+];
+
+const SAML_TYPES: [&str; 6] = [
+    "hardcoded-attribute-idp-mapper",
+    "hardcoded-role-idp-mapper",
+    "hardcoded-user-session-attribute-idp-mapper",
+    "saml-role-idp-mapper",
+    "saml-user-attribute-idp-mapper",
+    "saml-username-idp-mapper",
+];
+
+fn mappers_path(alias: &str) -> String {
+    format!("{BASE}/{alias}/mappers")
+}
+
+fn mapper_names(list: &Value) -> Vec<String> {
+    list.as_array()
+        .expect("a list")
+        .iter()
+        .map(|mapper| mapper["name"].as_str().expect("a name").to_string())
+        .collect()
+}
+
+#[laravel::test]
+async fn an_admin_manages_identity_provider_mappers(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    provider_row(&acme, "p1", "okta", "oidc", None).await?;
+    provider_row(&acme, "p2", "adfs", "saml", None).await?;
+
+    let empty = app.get(mappers_path("okta")).token(&token).await;
+    empty.assert_status(200);
+    assert_eq!(empty.json(), json!([]));
+
+    let created = app
+        .post(mappers_path("okta"))
+        .token(&token)
+        .json(json!({
+            "name": "zeta",
+            "identityProviderAlias": "ignored",
+            "identityProviderMapper": "hardcoded-role-idp-mapper",
+            "config": {"role": "admin", "syncMode": "INHERIT", "count": 3}
+        }))
+        .await;
+    created.assert_status(201);
+    assert_eq!(created.text(), "");
+    let location = created.header("Location").expect("a location");
+    let id = location
+        .rsplit_once("/identity-provider/instances/okta/mappers/")
+        .expect("a mapper path")
+        .1
+        .to_string();
+
+    app.post(mappers_path("okta"))
+        .token(&token)
+        .json(json!({"name": "alpha", "identityProviderMapper": "oidc-username-idp-mapper"}))
+        .await
+        .assert_status(201);
+    app.post(mappers_path("adfs"))
+        .token(&token)
+        .json(json!({"name": "zeta", "identityProviderMapper": "saml-role-idp-mapper"}))
+        .await
+        .assert_status(201);
+
+    let shown = app.get(format!("{}/{id}", mappers_path("okta"))).token(&token).await;
+    shown.assert_status(200);
+    assert_eq!(
+        shown.json(),
+        json!({
+            "id": id,
+            "name": "zeta",
+            "identityProviderAlias": "okta",
+            "identityProviderMapper": "hardcoded-role-idp-mapper",
+            "config": {"count": "3", "role": "admin", "syncMode": "INHERIT"}
+        })
+    );
+
+    let list = app.get(mappers_path("okta")).token(&token).await.json();
+    assert_eq!(mapper_names(&list), ["alpha", "zeta"]);
+    assert_eq!(list[0]["config"], json!({}));
+
+    app.put(format!("{}/{id}", mappers_path("okta")))
+        .token(&token)
+        .json(json!({
+            "name": "zeta",
+            "identityProviderMapper": "oidc-role-idp-mapper",
+            "config": {"claim": "groups"}
+        }))
+        .await
+        .assert_status(204);
+    let changed = app
+        .get(format!("{}/{id}", mappers_path("okta")))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(changed["identityProviderMapper"], "oidc-role-idp-mapper");
+    assert_eq!(changed["config"], json!({"claim": "groups"}));
+    assert_eq!(changed["id"], id);
+
+    let gone = app.delete(format!("{}/{id}", mappers_path("okta"))).token(&token).await;
+    gone.assert_status(204);
+    assert_eq!(gone.text(), "");
+    app.get(format!("{}/{id}", mappers_path("okta")))
+        .token(&token)
+        .await
+        .assert_status(404);
+    assert_eq!(count_where("idp_mapper_config", "idp_mapper_id", &id).await?, 0);
+    let list = app.get(mappers_path("okta")).token(&token).await.json();
+    assert_eq!(mapper_names(&list), ["alpha"]);
+    let other = app.get(mappers_path("adfs")).token(&token).await.json();
+    assert_eq!(mapper_names(&other), ["zeta"], "another provider keeps its mapper");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn mapper_types_follow_the_provider_type(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    provider_row(&acme, "p1", "okta", "oidc", None).await?;
+    provider_row(&acme, "p2", "adfs", "saml", None).await?;
+    provider_row(&acme, "p3", "gh", "github", None).await?;
+
+    for (alias, expected) in [("okta", OIDC_TYPES), ("adfs", SAML_TYPES), ("gh", OIDC_TYPES)] {
+        let response = app.get(format!("{BASE}/{alias}/mapper-types")).token(&token).await;
+        response.assert_status(200);
+        let types = response.json();
+        let mut keys: Vec<&str> = types
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, expected, "{alias}");
+
+        let one = &types[expected[1]];
+        assert_eq!(one["id"], expected[1]);
+        assert!(one["name"].is_string() && one["category"].is_string() && one["helpText"].is_string());
+        assert_eq!(one["properties"], json!([]));
+    }
+
+    app.get(format!("{BASE}/missing/mapper-types"))
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_identity_provider_mappers_are_400(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    provider_row(&acme, "p1", "okta", "oidc", None).await?;
+    provider_row(&acme, "p2", "adfs", "saml", None).await?;
+    mapper_row(&acme, "m1", "okta").await?;
+    mapper_row(&acme, "m2", "okta").await?;
+    let many: serde_json::Map<String, Value> = (0..201).map(|n| (format!("k{n}"), json!("v"))).collect();
+    let long = "x".repeat(300);
+    let kind = "hardcoded-role-idp-mapper";
+
+    let bad = vec![
+        json!([]),
+        json!("text"),
+        json!({}),
+        json!({"identityProviderMapper": kind}),
+        json!({"name": "", "identityProviderMapper": kind}),
+        json!({"name": 5, "identityProviderMapper": kind}),
+        json!({"name": "a\u{0}b", "identityProviderMapper": kind}),
+        json!({"name": long, "identityProviderMapper": kind}),
+        json!({"name": "x"}),
+        json!({"name": "x", "identityProviderMapper": 5}),
+        json!({"name": "x", "identityProviderMapper": "nope"}),
+        json!({"name": "x", "identityProviderMapper": "saml-role-idp-mapper"}),
+        json!({"name": "x", "identityProviderMapper": kind, "config": []}),
+        json!({"name": "x", "identityProviderMapper": kind, "config": {"a": {"b": 1}}}),
+        json!({"name": "x", "identityProviderMapper": kind, "config": {"": "v"}}),
+        json!({"name": "x", "identityProviderMapper": kind, "config": many}),
+    ];
+
+    for body in &bad {
+        let response = app.post(mappers_path("okta")).token(&token).json(body.clone()).await;
+        assert_eq!(response.status(), 400, "{body}");
+        let response = app
+            .put(format!("{}/m1", mappers_path("okta")))
+            .token(&token)
+            .json(body.clone())
+            .await;
+        assert_eq!(response.status(), 400, "{body}");
+    }
+    assert_eq!(
+        count_where("identity_provider_mapper", "realm_id", "realm-acme").await?,
+        2
+    );
+
+    app.post(mappers_path("okta"))
+        .token(&token)
+        .body("{")
+        .header("content-type", "application/json")
+        .await
+        .assert_status(400);
+    app.post(mappers_path("okta"))
+        .token(&token)
+        .body("x")
+        .header("content-type", "multipart/form-data; boundary=x")
+        .await
+        .assert_status(400);
+
+    let unknown = app
+        .post(mappers_path("okta"))
+        .token(&token)
+        .json(json!({"name": "x", "identityProviderMapper": "nope"}))
+        .await;
+    assert_eq!(unknown.json()["errorMessage"], "Unknown identity provider mapper type.");
+
+    let taken = app
+        .post(mappers_path("okta"))
+        .token(&token)
+        .json(json!({"name": "m2", "identityProviderMapper": kind}))
+        .await;
+    taken.assert_status(409);
+    assert_eq!(taken.json()["errorMessage"], "Identity provider mapper already exists.");
+    app.post(mappers_path("adfs"))
+        .token(&token)
+        .json(json!({"name": "m2", "identityProviderMapper": "saml-role-idp-mapper"}))
+        .await
+        .assert_status(201);
+
+    app.put(format!("{}/m1", mappers_path("okta")))
+        .token(&token)
+        .json(json!({"name": "m2", "identityProviderMapper": kind}))
+        .await
+        .assert_status(409);
+    app.put(format!("{}/m1", mappers_path("okta")))
+        .token(&token)
+        .json(json!({"name": "m1", "identityProviderMapper": kind}))
+        .await
+        .assert_status(204);
+    assert_eq!(
+        count_where("identity_provider_mapper", "realm_id", "realm-acme").await?,
+        3
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn mappers_of_other_providers_and_realms_are_404(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    provider_row(&acme, "p1", "okta", "oidc", None).await?;
+    provider_row(&acme, "p2", "adfs", "saml", None).await?;
+    provider_row(&other, "p9", "okta", "oidc", None).await?;
+    mapper_row(&acme, "m1", "okta").await?;
+    mapper_row(&other, "m9", "okta").await?;
+    let long = "x".repeat(4000);
+    let body = json!({"name": "x", "identityProviderMapper": "hardcoded-role-idp-mapper"});
+
+    for id in ["m9", "p1", "%00", "missing", long.as_str()] {
+        let path = format!("{}/{id}", mappers_path("okta"));
+        for response in [
+            app.get(&path).token(&token).await,
+            app.put(&path).token(&token).json(body.clone()).await,
+            app.delete(&path).token(&token).await,
+        ] {
+            response.assert_status(404);
+            assert_eq!(
+                response.json()["errorMessage"],
+                "Identity provider mapper not found.",
+                "{id}"
+            );
+        }
+    }
+
+    let wrong = format!("{}/m1", mappers_path("adfs"));
+    for response in [
+        app.get(&wrong).token(&token).await,
+        app.put(&wrong).token(&token).json(body.clone()).await,
+        app.delete(&wrong).token(&token).await,
+    ] {
+        response.assert_status(404);
+        assert_eq!(response.json()["errorMessage"], "Identity provider mapper not found.");
+    }
+
+    for alias in ["missing", "%00", "a%2Fb", long.as_str()] {
+        let list = mappers_path(alias);
+        for response in [
+            app.get(&list).token(&token).await,
+            app.post(&list).token(&token).json(body.clone()).await,
+            app.get(format!("{list}/m1")).token(&token).await,
+        ] {
+            response.assert_status(404);
+            assert_eq!(
+                response.json()["errorMessage"],
+                "Identity provider not found.",
+                "{alias}"
+            );
+        }
+    }
+
+    let realm = "/admin/realms/missing/identity-provider/instances/okta/mappers";
+    for response in [
+        app.get(realm).token(&token).await,
+        app.post(realm).token(&token).json(body.clone()).await,
+    ] {
+        response.assert_status(404);
+        assert_eq!(response.json()["errorMessage"], "Realm not found.");
+    }
+
+    assert_eq!(count_where("identity_provider_mapper", "id", "m1").await?, 1);
+    assert_eq!(count_where("identity_provider_mapper", "id", "m9").await?, 1);
+
+    for response in [
+        app.get(mappers_path("okta")).await,
+        app.post(mappers_path("okta")).json(body.clone()).await,
+        app.get(format!("{}/m1", mappers_path("okta"))).await,
+        app.put(format!("{}/m1", mappers_path("okta"))).json(body).await,
+        app.delete(format!("{}/m1", mappers_path("okta"))).await,
+        app.get(format!("{BASE}/okta/mapper-types")).await,
+    ] {
+        response.assert_status(401);
+    }
+
+    Ok(())
+}

@@ -16,6 +16,8 @@ pub mod group_client_role_mappings;
 pub mod group_realm_role_mappings;
 pub mod group_role_mappings;
 pub mod groups;
+pub mod identity_provider_mapper_types;
+pub mod identity_provider_mappers;
 pub mod identity_providers;
 pub mod realm_logout;
 pub mod realm_role_composites;
