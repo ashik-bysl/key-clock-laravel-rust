@@ -1,3 +1,6 @@
+pub mod client_available_scopes;
+pub mod client_default_scopes;
+pub mod client_optional_scopes;
 pub mod client_protocol_mapper_batches;
 pub mod client_protocol_mappers;
 pub mod client_protocol_mappers_by_protocol;
