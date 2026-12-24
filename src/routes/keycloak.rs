@@ -4,9 +4,9 @@ use laravel::prelude::*;
 
 use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
-    authz_scope_links, authz_scope_search, authz_scopes, client_available_scopes, client_default_scopes,
-    client_optional_scopes, client_protocol_mapper_batches, client_protocol_mappers,
-    client_protocol_mappers_by_protocol, client_role_composites, client_role_holders,
+    authz_resource_links, authz_resource_search, authz_resources, authz_scope_links, authz_scope_search, authz_scopes,
+    client_available_scopes, client_default_scopes, client_optional_scopes, client_protocol_mapper_batches,
+    client_protocol_mappers, client_protocol_mappers_by_protocol, client_role_composites, client_role_holders,
     client_role_scope_mappings_of_client_scopes, client_role_scope_mappings_of_clients, client_roles, client_scopes,
     clients, group_children, group_client_role_mappings, group_realm_role_mappings, group_role_mappings, groups,
     identity_provider_mapper_types, identity_provider_mappers, identity_providers, realm_logout, realm_role_composites,
@@ -529,6 +529,30 @@ pub fn routes(route: &mut Router) {
             route.delete(
                 "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}",
                 authz_scopes::destroy,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource",
+                authz_resources::index,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/search",
+                authz_resource_search::index,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}",
+                authz_resources::show,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/attributes",
+                authz_resource_links::attributes,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/permissions",
+                authz_resource_links::permissions,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/scopes",
+                authz_resource_links::scopes,
             );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);

@@ -1,3 +1,6 @@
+pub mod authz_resource_links;
+pub mod authz_resource_search;
+pub mod authz_resources;
 pub mod authz_scope_links;
 pub mod authz_scope_search;
 pub mod authz_scopes;
