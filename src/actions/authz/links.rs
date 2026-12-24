@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use laravel::db::{self, col};
 use serde_json::{Map, Value, json};
 
-use crate::models::{ResourceServerPolicy, ResourceServerResource};
+use crate::models::{ResourceServerPolicy, ResourceServerResource, ResourceServerScope};
 
 const LOGIC: [&str; 2] = ["POSITIVE", "NEGATIVE"];
 const DECISION_STRATEGIES: [&str; 3] = ["AFFIRMATIVE", "UNANIMOUS", "CONSENSUS"];
@@ -31,6 +31,35 @@ pub async fn permissions_of_scope(scope_id: &str) -> laravel::Result<Vec<Resourc
     ResourceServerPolicy::query()
         .filter(db::exists(links))
         .filter(col("type").is_in(&["resource".to_string(), "scope".to_string()]))
+        .order_by("name")
+        .order_by("id")
+        .get()
+        .await
+}
+
+/// Permissions (policies of type `resource` or `scope`) that apply to the resource, ordered by name then id.
+pub async fn permissions_of_resource(resource_id: &str) -> laravel::Result<Vec<ResourceServerPolicy>> {
+    let links = db::table("resource_policy")
+        .filter(col("resource_policy.resource_id").eq(resource_id))
+        .filter(col("resource_policy.policy_id").eq(col("resource_server_policy.id")));
+
+    ResourceServerPolicy::query()
+        .filter(db::exists(links))
+        .filter(col("type").is_in(&["resource".to_string(), "scope".to_string()]))
+        .order_by("name")
+        .order_by("id")
+        .get()
+        .await
+}
+
+/// Scopes attached to the resource, ordered by name then id.
+pub async fn scopes_of_resource(resource_id: &str) -> laravel::Result<Vec<ResourceServerScope>> {
+    let links = db::table("resource_scope")
+        .filter(col("resource_scope.resource_id").eq(resource_id))
+        .filter(col("resource_scope.scope_id").eq(col("resource_server_scope.id")));
+
+    ResourceServerScope::query()
+        .filter(db::exists(links))
         .order_by("name")
         .order_by("id")
         .get()
