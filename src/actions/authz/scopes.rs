@@ -194,7 +194,7 @@ pub async fn delete_scope(realm_id: &str, client_id: &str, scope_id: &str) -> la
 }
 
 /// Locks the realm, then checks that the client and its resource server are still there.
-async fn server_exists(realm_id: &str, client_id: &str) -> laravel::Result<bool> {
+pub(super) async fn server_exists(realm_id: &str, client_id: &str) -> laravel::Result<bool> {
     Ok(lock_realm(realm_id).await?
         && client_in_realm(realm_id, client_id).await?.is_some()
         && has_server(client_id).await?)
