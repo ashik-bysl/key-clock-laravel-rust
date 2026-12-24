@@ -125,7 +125,7 @@ pub async fn named(server_id: &str, name: &str) -> laravel::Result<Option<Resour
         .await
 }
 
-/// The brief form plus `scopes` and `attributes`, each left out when empty; three queries for the whole page.
+/// The brief form plus `scopes` and `attributes`, each left out when empty; a few queries for the whole page.
 pub async fn detail_json(resources: &[ResourceServerResource]) -> laravel::Result<Vec<Value>> {
     #[derive(db::FromRow)]
     struct Link {
@@ -134,26 +134,24 @@ pub async fn detail_json(resources: &[ResourceServerResource]) -> laravel::Resul
     }
 
     let ids: Vec<String> = resources.iter().map(|resource| resource.id.clone()).collect();
-    let mut linked: HashMap<String, Vec<String>> = HashMap::new();
-    let mut scope_ids = Vec::new();
+    let mut scopes: HashMap<String, Vec<Value>> = HashMap::new();
 
     for chunk in ids.chunks(1000) {
         let links: Vec<Link> = db::table("resource_scope")
             .filter(col("resource_id").is_in(chunk))
             .get()
             .await?;
+        let mut linked: HashMap<String, Vec<String>> = HashMap::new();
 
         for link in links {
-            scope_ids.push(link.scope_id.clone());
             linked.entry(link.scope_id).or_default().push(link.resource_id);
         }
-    }
 
-    let mut scopes: HashMap<String, Vec<Value>> = HashMap::new();
-
-    for chunk in scope_ids.chunks(1000) {
+        let in_chunk = db::table("resource_scope")
+            .filter(col("resource_scope.resource_id").is_in(chunk))
+            .filter(col("resource_scope.scope_id").eq(col("resource_server_scope.id")));
         let found = ResourceServerScope::query()
-            .filter(col("id").is_in(chunk))
+            .filter(db::exists(in_chunk))
             .order_by("name")
             .order_by("id")
             .get()
@@ -210,6 +208,7 @@ pub async fn attributes_of(resource_ids: &[String]) -> laravel::Result<HashMap<S
 
 const LONGEST: usize = 255;
 const MOST: usize = 1000;
+const MOST_VALUES: usize = 1000;
 const PERMISSION_TYPES: [&str; 2] = ["resource", "scope"];
 
 pub enum ResourceOutcome {
@@ -318,6 +317,7 @@ pub fn validate_resource(body: &Value) -> Result<ResourceInput, String> {
     }
 
     let mut attributes = Vec::new();
+    let mut total = 0;
 
     match body.get("attributes") {
         None | Some(Value::Null) => {}
@@ -332,6 +332,12 @@ pub fn validate_resource(body: &Value) -> Result<ResourceInput, String> {
                     .iter()
                     .map(|value| text_of(value, "attribute value"))
                     .collect::<Result<Vec<_>, _>>()?;
+
+                total += values.len();
+
+                if total > MOST_VALUES {
+                    return Err("attributes can hold at most 1000 values in all.".to_string());
+                }
 
                 attributes.push((key, values));
             }

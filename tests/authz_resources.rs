@@ -814,3 +814,89 @@ async fn foreign_clients_servers_and_resources_are_404_on_writes(app: Applicatio
 
     Ok(())
 }
+
+#[laravel::test]
+async fn deep_lists_repeat_no_scope_over_many_links(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1").await?;
+    server_row("c1").await?;
+    for scope in 0..11 {
+        scope_row("c1", &format!("s{scope:02}"), &format!("scope {scope:02}")).await?;
+    }
+    for resource in 0..100 {
+        let id = format!("r{resource:03}");
+        resource_row("c1", &id, &format!("res {resource:03}")).await?;
+        for scope in 0..11 {
+            link(
+                "resource_scope",
+                ("resource_id", &id),
+                ("scope_id", &format!("s{scope:02}")),
+            )
+            .await?;
+        }
+    }
+
+    let listed = app
+        .get(format!("{}?deep=true", resources_path("c1")))
+        .token(&token)
+        .await
+        .json();
+
+    let sizes: Vec<usize> = listed
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|resource| resource["scopes"].as_array().expect("scopes").len())
+        .collect();
+    assert_eq!(sizes, vec![11; 100]);
+    assert_eq!(names_of(&listed[0]["scopes"])[0], "scope 00");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn attribute_values_are_capped_per_resource(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1").await?;
+    server_row("c1").await?;
+    resource_row("c1", "r1", "album").await?;
+    let fits: Vec<String> = (0..1000).map(|n| format!("v{n}")).collect();
+    let over: Vec<String> = (0..1001).map(|n| format!("v{n}")).collect();
+    let spread: Value = (0..11)
+        .map(|key| {
+            (
+                format!("k{key}"),
+                json!((0..100).map(|n| format!("v{n}")).collect::<Vec<_>>()),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+
+    for attributes in [json!({"k": over}), spread] {
+        let body = json!({"name": "x", "attributes": attributes});
+        app.post(resources_path("c1"))
+            .token(&token)
+            .json(body.clone())
+            .await
+            .assert_status(400);
+        app.put(format!("{}/r1", resources_path("c1")))
+            .token(&token)
+            .json(body)
+            .await
+            .assert_status(400);
+    }
+
+    app.post(resources_path("c1"))
+        .token(&token)
+        .json(json!({"name": "x", "attributes": {"k": fits}}))
+        .await
+        .assert_status(201);
+    assert_eq!(
+        count_where("resource_server_resource", "resource_server_id", "c1").await?,
+        2
+    );
+
+    Ok(())
+}

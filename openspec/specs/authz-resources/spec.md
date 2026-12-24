@@ -49,7 +49,7 @@ The system SHALL create a resource from the representation.
 
 #### Scenario: Body rules
 - **WHEN** a caller posts a resource
-- **THEN** `name` is required (1 to 255 characters, no NUL); `type`, `icon_uri` and `displayName` are null or text of at most 255 characters; `ownerManagedAccess` is a boolean; `uris` is a list of at most 1000 texts (the deprecated `uri` is used when `uris` is absent), duplicates dropped; `scopes` is a list of at most 1000 objects with an `id` or a `name`; `attributes` is an object of at most 1000 keys to lists of at most 1000 texts; `_id` and unknown fields are ignored
+- **THEN** `name` is required (1 to 255 characters, no NUL); `type`, `icon_uri` and `displayName` are null or text of at most 255 characters; `ownerManagedAccess` is a boolean; `uris` is a list of at most 1000 texts (the deprecated `uri` is used when `uris` is absent), duplicates dropped; `scopes` is a list of at most 1000 objects with an `id` or a `name`; `attributes` is an object of at most 1000 keys to lists of texts, at most 1000 values in all; `_id` and unknown fields are ignored
 
 #### Scenario: Owner
 - **WHEN** the body has `owner` as text or as an object with an `id`
