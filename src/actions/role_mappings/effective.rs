@@ -8,8 +8,15 @@ use crate::actions::roles::composites::child_ids;
 use crate::models::KeycloakRole;
 
 /// Roles of the level the owner has: mapped to it, to its groups or their ancestors, or inside a composite of those.
+/// A client also has its own roles in scope, and with full scope every role.
 pub async fn roles(realm_id: &str, owner: &Owner, level: &Level) -> laravel::Result<Vec<KeycloakRole>> {
-    let have = effective_ids(realm_id, owner).await?;
+    if let Owner::Client(id) = owner
+        && has_full_scope(id).await?
+    {
+        return at_level(realm_id, level).await;
+    }
+
+    let have = effective_ids(realm_id, owner, true).await?;
 
     Ok(at_level(realm_id, level)
         .await?
@@ -20,7 +27,7 @@ pub async fn roles(realm_id: &str, owner: &Owner, level: &Level) -> laravel::Res
 
 /// Roles of the level the owner does not have, effective roles included.
 pub async fn assignable(realm_id: &str, owner: &Owner, level: &Level) -> laravel::Result<Vec<KeycloakRole>> {
-    let have = effective_ids(realm_id, owner).await?;
+    let have = effective_ids(realm_id, owner, false).await?;
 
     Ok(at_level(realm_id, level)
         .await?
@@ -55,11 +62,23 @@ async fn at_level(realm_id: &str, level: &Level) -> laravel::Result<Vec<Keycloak
 }
 
 /// Ids of every role the owner has at any level: direct, through groups, then through composites.
-async fn effective_ids(realm_id: &str, owner: &Owner) -> laravel::Result<HashSet<String>> {
+async fn effective_ids(realm_id: &str, owner: &Owner, own_roles: bool) -> laravel::Result<HashSet<String>> {
     let mut seen: HashSet<String> = pluck_roles(owner.table(), owner.column(), &[owner.id().to_string()])
         .await?
         .into_iter()
         .collect();
+
+    if let Owner::Client(id) = owner
+        && own_roles
+    {
+        let own: Vec<String> = db::table("keycloak_role")
+            .filter(col("client_role").eq(true))
+            .filter(col("client").eq(id.as_str()))
+            .pluck("id")
+            .await?;
+
+        seen.extend(own);
+    }
 
     let groups = group_chain(realm_id, owner).await?;
 
@@ -90,6 +109,7 @@ async fn group_chain(realm_id: &str, owner: &Owner) -> laravel::Result<Vec<Strin
                 .await?
         }
         Owner::Group(id) => vec![id.clone()],
+        Owner::Client(_) | Owner::Scope(_) => Vec::new(),
     };
 
     if starts.is_empty() {
@@ -134,4 +154,12 @@ async fn pluck_roles(table: &str, column: &str, owners: &[String]) -> laravel::R
     }
 
     Ok(found)
+}
+
+async fn has_full_scope(client_id: &str) -> laravel::Result<bool> {
+    db::table("client")
+        .filter(col("id").eq(client_id))
+        .filter(col("full_scope_allowed").eq(true))
+        .exists()
+        .await
 }
