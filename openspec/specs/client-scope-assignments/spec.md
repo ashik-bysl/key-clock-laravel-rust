@@ -33,7 +33,11 @@ The system SHALL return the client's default scopes with name, id, and descripti
 
 #### Scenario: Shape
 - **WHEN** a caller lists
-- **THEN** each scope is `{id, name, protocol, description}`, `description` left out when empty, ordered by name then id
+- **THEN** each scope is `{id, name, protocol, description}`, `description` left out when empty, in the same name then id order as the available list
+
+#### Scenario: Protocol changed after assigning
+- **WHEN** the client or the scope changed protocol so that they no longer match
+- **THEN** the row stays stored but the scope is left out of the list, and it returns when the protocols match again
 
 #### Scenario: Unknown client
 - **WHEN** the realm exists but the client does not, or belongs to another realm
@@ -88,7 +92,11 @@ The system SHALL return the client's optional scopes with name, id, and descript
 
 #### Scenario: Shape
 - **WHEN** a caller lists
-- **THEN** each scope is `{id, name, protocol, description}`, `description` left out when empty, ordered by name then id
+- **THEN** each scope is `{id, name, protocol, description}`, `description` left out when empty, in the same name then id order as the available list
+
+#### Scenario: Protocol changed after assigning
+- **WHEN** the client or the scope changed protocol so that they no longer match
+- **THEN** the row stays stored but the scope is left out of the list, and it returns when the protocols match again
 
 #### Scenario: Unknown client
 - **WHEN** the realm exists but the client does not, or belongs to another realm

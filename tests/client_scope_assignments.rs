@@ -139,8 +139,7 @@ async fn an_admin_lists_default_and_optional_scopes(app: Application) -> laravel
         .token(&token)
         .await;
     optional.assert_status(200);
-    assert_eq!(names(&optional.json()), ["beta"]);
-    assert_eq!(optional.json()[0]["protocol"], "saml");
+    assert_eq!(optional.json(), json!([]), "a scope of another protocol is hidden");
 
     for read in ["default-client-scopes", "optional-client-scopes"] {
         let empty = app
@@ -510,6 +509,79 @@ async fn deleting_a_scope_or_a_client_removes_assignments(app: Application) -> l
         .assert_status(204);
     assert_eq!(rows("c2", "s1").await?, 0);
     assert_eq!(rows("c2", "s2").await?, 1, "another scope keeps its assignment");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn assignments_of_another_protocol_are_hidden_after_a_protocol_change(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    scope_row(&acme, "s1", "profile", Some("openid-connect"), None).await?;
+    scope_row(&acme, "s2", "email", Some("openid-connect"), None).await?;
+    app.put(url("c1", "default", "s1"))
+        .token(&token)
+        .await
+        .assert_status(204);
+    app.put(url("c1", "optional", "s2"))
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    let client = "/admin/realms/acme/clients/c1";
+    app.put(client)
+        .token(&token)
+        .json(json!({"protocol": "saml"}))
+        .await
+        .assert_status(204);
+
+    for kind in ["default", "optional", "available"] {
+        let list = app.get(format!("{client}/{kind}-client-scopes")).token(&token).await;
+        list.assert_status(200);
+        assert_eq!(list.json(), json!([]), "{kind}");
+    }
+    assert_eq!(rows("c1", "s1").await? + rows("c1", "s2").await?, 2, "the rows stay");
+
+    app.put(client)
+        .token(&token)
+        .json(json!({"protocol": "openid-connect"}))
+        .await
+        .assert_status(204);
+    let back = app
+        .get(format!("{client}/default-client-scopes"))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(names(&back), ["profile"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn all_three_lists_sort_names_the_same_way(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1", Some("openid-connect")).await?;
+    client_row(&acme, "c2", Some("openid-connect")).await?;
+    for (id, name) in [("s1", "Zeta"), ("s2", "alpha"), ("s3", "b_x"), ("s4", "ba")] {
+        scope_row(&acme, id, name, Some("openid-connect"), None).await?;
+        assign("c1", id, true).await?;
+    }
+
+    let defaults = names(
+        &app.get("/admin/realms/acme/clients/c1/default-client-scopes")
+            .token(&token)
+            .await
+            .json(),
+    );
+    let available = names(
+        &app.get("/admin/realms/acme/clients/c2/available-client-scopes")
+            .token(&token)
+            .await
+            .json(),
+    );
+    assert_eq!(defaults, available);
 
     Ok(())
 }

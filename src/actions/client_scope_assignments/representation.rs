@@ -33,7 +33,8 @@ pub fn summaries_json(scopes: &[ClientScope]) -> Vec<Value> {
         .collect()
 }
 
-/// The scopes the client has as default (`default = true`) or as optional.
+/// The scopes the client has as default (`default = true`) or as optional, of the client's own protocol.
+/// A row left behind by a protocol change stays stored but is hidden.
 pub async fn assigned(client: &Client, default: bool) -> laravel::Result<Vec<ClientScope>> {
     let ids: Vec<String> = db::table("client_scope_client")
         .filter(col("client_id").eq(client.id.as_str()))
@@ -41,21 +42,11 @@ pub async fn assigned(client: &Client, default: bool) -> laravel::Result<Vec<Cli
         .pluck("scope_id")
         .await?;
 
-    let mut found = Vec::new();
-
-    for chunk in ids.chunks(1000) {
-        found.extend(
-            ClientScope::query()
-                .filter(ClientScope::id.is_in(chunk))
-                .filter(ClientScope::realm_id.eq(client.realm_id.as_deref().unwrap_or_default()))
-                .get()
-                .await?,
-        );
-    }
-
-    found.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-
-    Ok(found)
+    Ok(realm_scopes(client)
+        .await?
+        .into_iter()
+        .filter(|scope| ids.contains(&scope.id))
+        .collect())
 }
 
 /// The realm's scopes of the client's protocol that the client has with neither flag.
@@ -65,6 +56,15 @@ pub async fn available(client: &Client) -> laravel::Result<Vec<ClientScope>> {
         .pluck("scope_id")
         .await?;
 
+    Ok(realm_scopes(client)
+        .await?
+        .into_iter()
+        .filter(|scope| !taken.contains(&scope.id))
+        .collect())
+}
+
+/// Scopes of the client's realm and protocol, in the database's name order, then id.
+async fn realm_scopes(client: &Client) -> laravel::Result<Vec<ClientScope>> {
     let scopes = ClientScope::query()
         .filter(ClientScope::realm_id.eq(client.realm_id.as_deref().unwrap_or_default()))
         .order_by("name")
@@ -74,6 +74,6 @@ pub async fn available(client: &Client) -> laravel::Result<Vec<ClientScope>> {
 
     Ok(scopes
         .into_iter()
-        .filter(|scope| scope_protocol(scope) == client_protocol(client) && !taken.contains(&scope.id))
+        .filter(|scope| scope_protocol(scope) == client_protocol(client))
         .collect())
 }
