@@ -398,6 +398,30 @@ pub fn routes(route: &mut Router) {
                 "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings/realm",
                 realm_role_scope_mappings_of_client_scopes::destroy,
             );
+            route.post(
+                "/realms/{realm}/clients/{client-uuid}/scope-mappings/clients/{client}",
+                client_role_scope_mappings_of_clients::store,
+            );
+            route.delete(
+                "/realms/{realm}/clients/{client-uuid}/scope-mappings/clients/{client}",
+                client_role_scope_mappings_of_clients::destroy,
+            );
+            route.post(
+                "/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}",
+                client_role_scope_mappings_of_client_scopes::store,
+            );
+            route.delete(
+                "/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}",
+                client_role_scope_mappings_of_client_scopes::destroy,
+            );
+            route.post(
+                "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings/clients/{client}",
+                client_role_scope_mappings_of_client_scopes::store,
+            );
+            route.delete(
+                "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings/clients/{client}",
+                client_role_scope_mappings_of_client_scopes::destroy,
+            );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);
             route.delete("/realms/{realm}/users/{user-id}", users::destroy);

@@ -671,3 +671,305 @@ async fn invalid_role_lists_are_400_on_realm_scope_mappings(app: Application) ->
 
     Ok(())
 }
+
+async fn client_roles_setup(acme: &Realm) -> laravel::Result<()> {
+    writers_setup(acme).await?;
+    client_row(acme, "c2", "shop").await?;
+    client_row(acme, "c3", "blog").await?;
+    role_row(acme, "r1", "viewer").await?;
+    client_role_row(acme, "c2", "cr1", "sell").await?;
+    client_role_row(acme, "c2", "cr2", "audit").await?;
+    client_role_row(acme, "c3", "cr3", "post").await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_maps_client_roles_to_a_scope(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_roles_setup(&acme).await?;
+
+    for (prefix, is_client, owner) in WRITERS {
+        let path = format!("{prefix}/scope-mappings/clients/c2");
+
+        app.post(&path)
+            .token(&token)
+            .json(json!([{"id": "cr1", "name": "sell"}]))
+            .await
+            .assert_status(204);
+        app.post(&path)
+            .token(&token)
+            .json(json!([{"id": "cr1", "name": "sell"}, {"id": "cr1", "name": "sell"}]))
+            .await
+            .assert_status(204);
+        app.post(&path).token(&token).json(json!([])).await.assert_status(204);
+
+        assert_eq!(mapped_names(&app, &token, &path).await, ["sell"], "{prefix}");
+        assert_eq!(
+            mapped_names(&app, &token, &format!("{path}/available")).await,
+            ["audit"]
+        );
+        assert_eq!(mapped_names(&app, &token, &format!("{path}/composite")).await, ["sell"]);
+        assert!(
+            mapped_names(&app, &token, &format!("{prefix}/scope-mappings/clients/c3"))
+                .await
+                .is_empty()
+        );
+        assert!(
+            mapped_names(&app, &token, &format!("{prefix}/scope-mappings/realm"))
+                .await
+                .is_empty()
+        );
+        assert_eq!(mapping_count(is_client, owner).await?, 1, "{prefix}");
+
+        let all = app.get(format!("{prefix}/scope-mappings")).token(&token).await.json();
+        assert_eq!(names(&all["clientMappings"]["shop"]["mappings"]), ["sell"]);
+    }
+
+    app.post("/admin/realms/acme/clients/w1/scope-mappings/clients/c2")
+        .json(json!([]))
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn removing_scope_client_roles_follows_keycloaks_rules(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_roles_setup(&acme).await?;
+    client_role_row(&acme, "c2", "cr4", "extra").await?;
+
+    for (prefix, is_client, owner) in WRITERS {
+        let path = format!("{prefix}/scope-mappings/clients/c2");
+
+        for role in ["r1", "cr1", "cr2", "cr3"] {
+            map_to(is_client, owner, role).await?;
+        }
+
+        app.delete(&path)
+            .token(&token)
+            .json(json!([{"id": "cr1", "name": "sell"}, {"id": "cr4", "name": "extra"}]))
+            .await
+            .assert_status(204);
+        assert_eq!(mapped_names(&app, &token, &path).await, ["audit"], "{prefix}");
+
+        let unknown = app
+            .delete(&path)
+            .token(&token)
+            .json(json!([{"id": "cr2", "name": "audit"}, {"id": "nope", "name": "x"}]))
+            .await;
+        unknown.assert_status(404);
+        assert_eq!(unknown.json()["errorMessage"], "Role not found.");
+        assert_eq!(mapped_names(&app, &token, &path).await, ["audit"]);
+
+        app.delete(&path).token(&token).json(json!([])).await.assert_status(204);
+        assert_eq!(mapped_names(&app, &token, &path).await, ["audit"]);
+
+        let form = "--XX\r\nContent-Disposition: form-data; name=\"id\"\r\n\r\ncr2\r\n--XX--\r\n";
+        app.delete(&path)
+            .token(&token)
+            .header("Content-Type", "multipart/form-data; boundary=XX")
+            .body(form)
+            .await
+            .assert_status(400);
+        assert_eq!(mapped_names(&app, &token, &path).await, ["audit"]);
+
+        app.delete(&path).token(&token).await.assert_status(204);
+        assert!(mapped_names(&app, &token, &path).await.is_empty());
+        assert_eq!(
+            mapped_names(&app, &token, &format!("{prefix}/scope-mappings/clients/c3")).await,
+            ["post"],
+            "another client's mappings stay"
+        );
+        assert_eq!(
+            mapped_names(&app, &token, &format!("{prefix}/scope-mappings/realm")).await,
+            ["viewer"]
+        );
+        assert_eq!(mapping_count(is_client, owner).await?, 2, "{prefix}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn foreign_and_mismatched_roles_are_404_on_client_scope_mappings(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_roles_setup(&acme).await?;
+    client_row(&other, "c9", "outsider").await?;
+    role_row(&other, "r9", "alien").await?;
+    client_role_row(&other, "c9", "cr9", "foreign").await?;
+
+    for (prefix, is_client, owner) in WRITERS {
+        let path = format!("{prefix}/scope-mappings/clients/c2");
+
+        for roles in [
+            json!([{"id": "cr3", "name": "post"}]),
+            json!([{"id": "r1", "name": "viewer"}]),
+            json!([{"id": "r9", "name": "alien"}]),
+            json!([{"id": "cr9", "name": "foreign"}]),
+            json!([{"id": "cr1", "name": "wrong"}]),
+            json!([{"id": "missing", "name": "sell"}]),
+            json!([{"id": "%00", "name": "sell"}]),
+            json!([{"id": "cr1", "name": "sell"}, {"id": "cr3", "name": "post"}]),
+        ] {
+            for response in [
+                app.post(&path).token(&token).json(roles.clone()).await,
+                app.delete(&path).token(&token).json(roles.clone()).await,
+            ] {
+                response.assert_status(404);
+                assert_eq!(response.json()["errorMessage"], "Role not found.", "{roles}");
+            }
+        }
+
+        assert_eq!(mapping_count(is_client, owner).await?, 0, "{prefix}");
+
+        for level in ["c9", "w2", "%00", "missing"] {
+            let url = format!("{prefix}/scope-mappings/clients/{level}");
+
+            for response in [
+                app.post(&url).token(&token).json(json!([])).await,
+                app.delete(&url).token(&token).await,
+            ] {
+                response.assert_status(404);
+                assert_eq!(response.json()["errorMessage"], "Client not found.", "{prefix} {level}");
+            }
+        }
+    }
+
+    let roles = json!([{"id": "cr1", "name": "sell"}]);
+
+    for (path, message) in [
+        ("clients/c9", "Client not found."),
+        ("clients/w2", "Client not found."),
+        ("clients/%00", "Client not found."),
+        ("client-scopes/c2", "Client scope not found."),
+        ("client-templates/missing", "Client scope not found."),
+    ] {
+        let url = format!("/admin/realms/acme/{path}/scope-mappings/clients/c2");
+
+        for response in [
+            app.post(&url).token(&token).json(roles.clone()).await,
+            app.delete(&url).token(&token).json(roles.clone()).await,
+        ] {
+            response.assert_status(404);
+            assert_eq!(response.json()["errorMessage"], message, "{path}");
+        }
+    }
+
+    let missing = app
+        .post("/admin/realms/missing/clients/w1/scope-mappings/clients/c2")
+        .token(&token)
+        .json(roles)
+        .await;
+    missing.assert_status(404);
+    assert_eq!(missing.json()["errorMessage"], "Realm not found.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_role_lists_are_400_on_client_scope_mappings(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_roles_setup(&acme).await?;
+    let many: Vec<_> = (0..1001).map(|_| json!({"id": "cr1", "name": "sell"})).collect();
+
+    for (prefix, is_client, owner) in WRITERS {
+        let path = format!("{prefix}/scope-mappings/clients/c2");
+
+        for roles in [
+            json!({"id": "cr1", "name": "sell"}),
+            json!("cr1"),
+            json!(null),
+            json!([null]),
+            json!(["cr1"]),
+            json!([{"name": "sell"}]),
+            json!([{"id": "cr1"}]),
+            json!([{"id": 1, "name": "sell"}]),
+            json!([{"id": "cr1", "name": ["sell"]}]),
+            json!(many),
+        ] {
+            app.post(&path)
+                .token(&token)
+                .json(roles.clone())
+                .await
+                .assert_status(400);
+            app.delete(&path).token(&token).json(roles).await.assert_status(400);
+        }
+
+        app.post(&path).token(&token).await.assert_status(400);
+        app.post(&path).token(&token).body("{").await.assert_status(400);
+        app.delete(&path).token(&token).body("{").await.assert_status(400);
+        assert_eq!(mapping_count(is_client, owner).await?, 0, "{prefix}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_an_owner_or_a_role_removes_scope_mappings(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_roles_setup(&acme).await?;
+    client_row(&acme, "x1", "bystander").await?;
+    scope_row(&acme, "y1", "bystander scope").await?;
+
+    for owner in ["w1", "x1"] {
+        map_to_client(owner, "r1").await?;
+        map_to_client(owner, "cr1").await?;
+    }
+
+    for owner in ["w1", "w2", "y1"] {
+        map_to_scope(owner, "r1").await?;
+        map_to_scope(owner, "cr1").await?;
+    }
+
+    app.delete("/admin/realms/acme/roles-by-id/r1")
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    for owner in ["w1", "x1"] {
+        assert_eq!(
+            mapping_count(true, owner).await?,
+            1,
+            "client {owner} keeps its client role"
+        );
+    }
+
+    for owner in ["w1", "w2", "y1"] {
+        assert_eq!(
+            mapping_count(false, owner).await?,
+            1,
+            "scope {owner} keeps its client role"
+        );
+    }
+
+    app.delete("/admin/realms/acme/clients/w1")
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(mapping_count(true, "w1").await?, 0);
+    assert_eq!(mapping_count(true, "x1").await?, 1);
+    assert_eq!(
+        mapping_count(false, "w1").await?,
+        1,
+        "a scope with the same id is not a client"
+    );
+
+    app.delete("/admin/realms/acme/client-scopes/w1")
+        .token(&token)
+        .await
+        .assert_status(204);
+    assert_eq!(mapping_count(false, "w1").await?, 0);
+    assert_eq!(mapping_count(false, "w2").await?, 1);
+    assert_eq!(mapping_count(false, "y1").await?, 1);
+    assert_eq!(mapping_count(true, "x1").await?, 1);
+
+    Ok(())
+}

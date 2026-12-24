@@ -6,8 +6,9 @@ use crate::actions::role_mappings::direct;
 use crate::actions::role_mappings::effective;
 use crate::actions::role_mappings::owner::{Level, Owner, scope_owner};
 use crate::actions::roles::representation::roles_json;
+use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
-use crate::http::role_mapping_support::BriefQuery;
+use crate::http::role_mapping_support::{BriefQuery, delete_body, outcome_response};
 use crate::models::Realm;
 
 type Path = Params<(String, String, String)>;
@@ -49,6 +50,35 @@ pub async fn composite(
     let roles = effective::roles(&realm.id, &owner, &level).await?;
 
     Ok(Json(roles_json(&roles, params.full()).await?).into_response())
+}
+
+pub async fn store(Params((realm_name, scope_id, client_uuid)): Path, request: Request) -> laravel::Result<Response> {
+    let (realm, owner, level) = match target(&realm_name, &scope_id, &client_uuid).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+    let Some(body) = raw_json(&request) else {
+        return Ok(admin_error(400, "The body must be a JSON array of roles."));
+    };
+
+    let outcome = direct::add(&realm, &owner, &level, &body).await?;
+
+    Ok(outcome_response(outcome))
+}
+
+pub async fn destroy(Params((realm_name, scope_id, client_uuid)): Path, request: Request) -> laravel::Result<Response> {
+    let (realm, owner, level) = match target(&realm_name, &scope_id, &client_uuid).await? {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
+    };
+    let body = match delete_body(&request) {
+        Ok(body) => body,
+        Err(response) => return Ok(response),
+    };
+
+    let outcome = direct::remove(&realm, &owner, &level, body.as_ref()).await?;
+
+    Ok(outcome_response(outcome))
 }
 
 async fn target(
