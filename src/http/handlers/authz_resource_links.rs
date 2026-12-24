@@ -20,7 +20,7 @@ pub async fn attributes(
         return Ok(admin_error(404, NO_RESOURCE));
     };
 
-    let mut found = attributes_of(&[resource.id.clone()]).await?;
+    let mut found = attributes_of(std::slice::from_ref(&resource.id)).await?;
 
     Ok(Json(Value::Object(found.remove(&resource.id).unwrap_or_default())).into_response())
 }
