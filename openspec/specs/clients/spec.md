@@ -55,6 +55,10 @@ The system SHALL create a client from a client representation. The `clientId` MU
 - **WHEN** a confidential client is created without a secret
 - **THEN** a 32-character secret is generated; public and bearer-only clients have none
 
+#### Scenario: Authorization services
+- **WHEN** the body has `authorizationServicesEnabled: true`
+- **THEN** the client gets a resource server; a non-boolean value is 400, and a public or bearer-only client is 400 `Authorization services need a confidential client.` with nothing created
+
 ### Requirement: Get a client
 `GET /admin/realms/{realm}/clients/{client-uuid}`
 
@@ -88,6 +92,10 @@ The system SHALL update the client from the representation.
 #### Scenario: Secret ignored
 - **WHEN** the body carries a `secret`
 - **THEN** the stored secret does not change
+
+#### Scenario: Authorization services
+- **WHEN** the body has `authorizationServicesEnabled`
+- **THEN** `true` creates the resource server if missing and `false` removes it with everything under it; making a client with a resource server public or bearer-only is 400 `Authorization services need a confidential client.` and changes nothing; the client representation shows the flag
 
 ### Requirement: Delete a client
 `DELETE /admin/realms/{realm}/clients/{client-uuid}`

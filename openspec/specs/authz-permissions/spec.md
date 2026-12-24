@@ -34,6 +34,8 @@ The system SHALL create a permission from the representation.
 ### Requirement: Evaluate permissions
 `POST /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/evaluate`
 
+**Not built.** The route is not served: it needs a policy evaluation engine.
+
 The system SHALL evaluate permissions for the identity, resources, and scopes in the body and return the decision, without changing data.
 
 #### Scenario: Success
