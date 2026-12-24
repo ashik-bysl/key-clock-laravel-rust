@@ -1,6 +1,5 @@
 use laravel::prelude::*;
 
-use super::user_realm_role_mappings::{BriefQuery, delete_body, outcome_response};
 use crate::actions::groups::lookup::group_in_realm;
 use crate::actions::realms::lifecycle::realm_by_name;
 use crate::actions::role_mappings::direct;
@@ -9,6 +8,7 @@ use crate::actions::role_mappings::owner::{Level, Owner};
 use crate::actions::roles::representation::roles_json;
 use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
+use crate::http::role_mapping_support::{BriefQuery, delete_body, outcome_response};
 use crate::models::Realm;
 
 type Path = Params<(String, String)>;

@@ -1,27 +1,15 @@
-use laravel::http::NoContent;
 use laravel::prelude::*;
 
 use crate::actions::realms::lifecycle::realm_by_name;
-use crate::actions::role_mappings::direct::{self, MappingOutcome};
+use crate::actions::role_mappings::direct::{self};
 use crate::actions::role_mappings::effective;
 use crate::actions::role_mappings::owner::{Level, Owner};
 use crate::actions::roles::representation::roles_json;
 use crate::actions::users::lookup::user_in_realm;
 use crate::http::admin_body::raw_json;
 use crate::http::admin_error::admin_error;
+use crate::http::role_mapping_support::{BriefQuery, delete_body, outcome_response};
 use crate::models::{Realm, UserEntity};
-
-#[laravel::query]
-pub struct BriefQuery {
-    #[serde(rename = "briefRepresentation")]
-    pub brief_representation: Option<bool>,
-}
-
-impl BriefQuery {
-    pub fn full(&self) -> bool {
-        self.brief_representation == Some(false)
-    }
-}
 
 pub async fn index(Params((realm_name, user_id)): Params<(String, String)>) -> laravel::Result<Response> {
     let (realm, user) = match target(&realm_name, &user_id).await? {
@@ -95,32 +83,6 @@ pub async fn destroy(
     let outcome = direct::remove(&realm, &Owner::User(user.id), &Level::Realm, body.as_ref()).await?;
 
     Ok(outcome_response(outcome))
-}
-
-/// `None` when the request carries no content at all, which means "every mapping".
-pub fn delete_body(request: &Request) -> Result<Option<serde_json::Value>, Response> {
-    let invalid = || admin_error(400, "The body must be a JSON array of roles.");
-
-    match request.content() {
-        Some(bytes) if !bytes.is_empty() => raw_json(request).map(Some).ok_or_else(invalid),
-        Some(_) => Ok(None),
-        // A multipart body is also `None`; it must not read as "no body".
-        None if request
-            .header("content-type")
-            .is_some_and(|kind| kind.starts_with("multipart/")) =>
-        {
-            Err(invalid())
-        }
-        None => Ok(None),
-    }
-}
-
-pub fn outcome_response(outcome: MappingOutcome) -> Response {
-    match outcome {
-        MappingOutcome::Done => NoContent.into_response(),
-        MappingOutcome::NotFound(message) => admin_error(404, message),
-        MappingOutcome::Invalid(message) => admin_error(400, &message),
-    }
 }
 
 async fn target(realm_name: &str, user_id: &str) -> laravel::Result<Result<(Realm, UserEntity), Response>> {

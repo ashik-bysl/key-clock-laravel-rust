@@ -90,6 +90,7 @@ async fn group_chain(realm_id: &str, owner: &Owner) -> laravel::Result<Vec<Strin
                 .await?
         }
         Owner::Group(id) => vec![id.clone()],
+        Owner::Client(_) | Owner::Scope(_) => Vec::new(),
     };
 
     if starts.is_empty() {

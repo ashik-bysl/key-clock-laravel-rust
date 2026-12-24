@@ -5,10 +5,8 @@ use serde_json::Value;
 
 use super::owner::{Level, Owner};
 use crate::actions::clients::lookup::client_in_realm;
-use crate::actions::groups::lookup::group_in_realm;
 use crate::actions::realms::lifecycle::lock_realm;
 use crate::actions::roles::lookup::role_in_realm;
-use crate::actions::users::lookup::user_in_realm;
 use crate::models::{KeycloakRole, Realm};
 
 const MOST_ROLES: usize = 1000;
@@ -100,16 +98,8 @@ async fn lock_and_check(realm: &Realm, owner: &Owner, level: &Level) -> laravel:
         return Ok(Err("Realm not found."));
     }
 
-    let owner_found = match owner {
-        Owner::User(id) => user_in_realm(&realm.id, id).await?.is_some(),
-        Owner::Group(id) => group_in_realm(&realm.id, id).await?.is_some(),
-    };
-
-    if !owner_found {
-        return Ok(Err(match owner {
-            Owner::User(_) => "User not found.",
-            Owner::Group(_) => "Group not found.",
-        }));
+    if !owner.exists_in(&realm.id).await? {
+        return Ok(Err(owner.missing()));
     }
 
     if let Level::Client(uuid) = level
@@ -180,14 +170,13 @@ fn listed(body: &Value) -> Result<Vec<(String, String)>, String> {
 
 async fn insert(owner: &Owner, role_id: &str) -> laravel::Result<()> {
     let table = db::table(owner.table());
+    let id = owner.id();
 
     match owner {
-        Owner::User(id) => table.insert(values! { role_id: role_id, user_id: id.as_str() }).await?,
-        Owner::Group(id) => {
-            table
-                .insert(values! { role_id: role_id, group_id: id.as_str() })
-                .await?
-        }
+        Owner::User(_) => table.insert(values! { role_id: role_id, user_id: id }).await?,
+        Owner::Group(_) => table.insert(values! { role_id: role_id, group_id: id }).await?,
+        Owner::Client(_) => table.insert(values! { role_id: role_id, client_id: id }).await?,
+        Owner::Scope(_) => table.insert(values! { role_id: role_id, scope_id: id }).await?,
     };
 
     Ok(())

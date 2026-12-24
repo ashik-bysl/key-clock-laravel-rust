@@ -5,12 +5,14 @@ use laravel::prelude::*;
 use crate::http::guards::AdminTokens;
 use crate::http::handlers::{
     client_protocol_mapper_batches, client_protocol_mappers, client_protocol_mappers_by_protocol,
-    client_role_composites, client_role_holders, client_roles, client_scopes, clients, group_children,
+    client_role_composites, client_role_holders, client_role_scope_mappings_of_client_scopes,
+    client_role_scope_mappings_of_clients, client_roles, client_scopes, clients, group_children,
     group_client_role_mappings, group_realm_role_mappings, group_role_mappings, groups, realm_logout,
-    realm_role_composites, realm_role_holders, realm_roles, realm_sessions, realms, role_composites_by_id, roles_by_id,
-    scope_protocol_mapper_batches, scope_protocol_mappers, scope_protocol_mappers_by_protocol, token,
-    user_client_role_mappings, user_password, user_realm_role_mappings, user_role_mappings, user_unmanaged_attributes,
-    users, whoami,
+    realm_role_composites, realm_role_holders, realm_role_scope_mappings_of_client_scopes,
+    realm_role_scope_mappings_of_clients, realm_roles, realm_sessions, realms, role_composites_by_id, roles_by_id,
+    scope_mappings_of_client_scopes, scope_mappings_of_clients, scope_protocol_mapper_batches, scope_protocol_mappers,
+    scope_protocol_mappers_by_protocol, token, user_client_role_mappings, user_password, user_realm_role_mappings,
+    user_role_mappings, user_unmanaged_attributes, users, whoami,
 };
 
 pub fn routes(route: &mut Router) {
@@ -287,6 +289,90 @@ pub fn routes(route: &mut Router) {
             route.delete(
                 "/realms/{realm}/client-templates/{client-scope-id}/protocol-mappers/models/{id}",
                 scope_protocol_mappers::destroy,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/scope-mappings",
+                scope_mappings_of_clients::index,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/scope-mappings/realm",
+                realm_role_scope_mappings_of_clients::index,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/scope-mappings/realm/available",
+                realm_role_scope_mappings_of_clients::available,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/scope-mappings/realm/composite",
+                realm_role_scope_mappings_of_clients::composite,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/scope-mappings/clients/{client}",
+                client_role_scope_mappings_of_clients::index,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/scope-mappings/clients/{client}/available",
+                client_role_scope_mappings_of_clients::available,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/scope-mappings/clients/{client}/composite",
+                client_role_scope_mappings_of_clients::composite,
+            );
+            route.get(
+                "/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings",
+                scope_mappings_of_client_scopes::index,
+            );
+            route.get(
+                "/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm",
+                realm_role_scope_mappings_of_client_scopes::index,
+            );
+            route.get(
+                "/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm/available",
+                realm_role_scope_mappings_of_client_scopes::available,
+            );
+            route.get(
+                "/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm/composite",
+                realm_role_scope_mappings_of_client_scopes::composite,
+            );
+            route.get(
+                "/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}",
+                client_role_scope_mappings_of_client_scopes::index,
+            );
+            route.get(
+                "/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}/available",
+                client_role_scope_mappings_of_client_scopes::available,
+            );
+            route.get(
+                "/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}/composite",
+                client_role_scope_mappings_of_client_scopes::composite,
+            );
+            route.get(
+                "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings",
+                scope_mappings_of_client_scopes::index,
+            );
+            route.get(
+                "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings/realm",
+                realm_role_scope_mappings_of_client_scopes::index,
+            );
+            route.get(
+                "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings/realm/available",
+                realm_role_scope_mappings_of_client_scopes::available,
+            );
+            route.get(
+                "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings/realm/composite",
+                realm_role_scope_mappings_of_client_scopes::composite,
+            );
+            route.get(
+                "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings/clients/{client}",
+                client_role_scope_mappings_of_client_scopes::index,
+            );
+            route.get(
+                "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings/clients/{client}/available",
+                client_role_scope_mappings_of_client_scopes::available,
+            );
+            route.get(
+                "/realms/{realm}/client-templates/{client-scope-id}/scope-mappings/clients/{client}/composite",
+                client_role_scope_mappings_of_client_scopes::composite,
             );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);
