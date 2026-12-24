@@ -27,6 +27,7 @@ pub mod realm_role_scope_mappings_of_clients;
 pub mod realm_roles;
 pub mod realm_sessions;
 pub mod realms;
+pub mod resource_server;
 pub mod role_composites_by_id;
 pub mod roles_by_id;
 pub mod scope_mappings_of_client_scopes;

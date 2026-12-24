@@ -10,7 +10,7 @@ use crate::http::handlers::{
     clients, group_children, group_client_role_mappings, group_realm_role_mappings, group_role_mappings, groups,
     identity_provider_mapper_types, identity_provider_mappers, identity_providers, realm_logout, realm_role_composites,
     realm_role_holders, realm_role_scope_mappings_of_client_scopes, realm_role_scope_mappings_of_clients, realm_roles,
-    realm_sessions, realms, role_composites_by_id, roles_by_id, scope_mappings_of_client_scopes,
+    realm_sessions, realms, resource_server, role_composites_by_id, roles_by_id, scope_mappings_of_client_scopes,
     scope_mappings_of_clients, scope_protocol_mapper_batches, scope_protocol_mappers,
     scope_protocol_mappers_by_protocol, token, user_client_role_mappings, user_password, user_realm_role_mappings,
     user_role_mappings, user_unmanaged_attributes, users, whoami,
@@ -488,6 +488,14 @@ pub fn routes(route: &mut Router) {
             route.delete(
                 "/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}",
                 identity_provider_mappers::destroy,
+            );
+            route.get(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server",
+                resource_server::show,
+            );
+            route.put(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server",
+                resource_server::update,
             );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);
