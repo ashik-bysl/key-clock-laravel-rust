@@ -699,3 +699,324 @@ async fn foreign_clients_servers_and_scopes_are_404_on_scope_reads(app: Applicat
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_admin_manages_authorization_scopes(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1").await?;
+    server_row("c1").await?;
+
+    let created = app
+        .post(scopes_path("c1"))
+        .token(&token)
+        .json(json!({"name": "read", "iconUri": "http://i/r.png", "displayName": "Reading", "id": "ignored"}))
+        .await;
+    created.assert_status(201);
+    let body = created.json();
+    let id = body["id"].as_str().expect("an id").to_string();
+    assert_ne!(id, "ignored");
+    assert_eq!(
+        body,
+        json!({"id": id, "name": "read", "iconUri": "http://i/r.png", "displayName": "Reading"})
+    );
+    assert_eq!(
+        count_where("resource_server_scope", "resource_server_id", "c1").await?,
+        1
+    );
+
+    let plain = app
+        .post(scopes_path("c1"))
+        .token(&token)
+        .json(json!({"name": "write"}))
+        .await;
+    plain.assert_status(201);
+    assert_eq!(plain.json()["name"], "write");
+    assert!(plain.json().get("iconUri").is_none());
+
+    app.put(format!("{}/{id}", scopes_path("c1")))
+        .token(&token)
+        .json(json!({"id": "ignored", "name": "reads", "iconUri": null}))
+        .await
+        .assert_status(204);
+    let changed = app
+        .get(format!("{}/{id}", scopes_path("c1")))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(
+        changed,
+        json!({"id": id, "name": "reads"}),
+        "fields left out are cleared"
+    );
+
+    let gone = app.delete(format!("{}/{id}", scopes_path("c1"))).token(&token).await;
+    gone.assert_status(204);
+    assert_eq!(gone.text(), "");
+    app.get(format!("{}/{id}", scopes_path("c1")))
+        .token(&token)
+        .await
+        .assert_status(404);
+    app.delete(format!("{}/{id}", scopes_path("c1")))
+        .token(&token)
+        .await
+        .assert_status(404);
+    let left = app.get(scopes_path("c1")).token(&token).await.json();
+    assert_eq!(names_of(&left), ["write"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn scope_names_are_unique_per_resource_server(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1").await?;
+    client_row(&acme, "c2").await?;
+    server_row("c1").await?;
+    server_row("c2").await?;
+    scope_row("c1", "s1", "read").await?;
+    scope_row("c1", "s2", "write").await?;
+
+    let dup = app
+        .post(scopes_path("c1"))
+        .token(&token)
+        .json(json!({"name": "read"}))
+        .await;
+    dup.assert_status(409);
+    assert_eq!(dup.json()["errorMessage"], "Authorization scope already exists.");
+    assert_eq!(
+        count_where("resource_server_scope", "resource_server_id", "c1").await?,
+        2
+    );
+
+    app.post(scopes_path("c2"))
+        .token(&token)
+        .json(json!({"name": "read"}))
+        .await
+        .assert_status(201);
+
+    let rename = app
+        .put(format!("{}/s2", scopes_path("c1")))
+        .token(&token)
+        .json(json!({"name": "read", "displayName": "changed"}))
+        .await;
+    rename.assert_status(409);
+    let kept = app.get(format!("{}/s2", scopes_path("c1"))).token(&token).await.json();
+    assert_eq!(kept, json!({"id": "s2", "name": "write"}), "nothing changed");
+
+    app.put(format!("{}/s2", scopes_path("c1")))
+        .token(&token)
+        .json(json!({"name": "write", "displayName": "Writing"}))
+        .await
+        .assert_status(204);
+    app.put(format!("{}/s1", scopes_path("c1")))
+        .token(&token)
+        .json(json!({"name": "Read"}))
+        .await
+        .assert_status(204);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_scope_detaches_it_and_keeps_resources_and_policies(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1").await?;
+    server_row("c1").await?;
+    scope_row("c1", "s1", "read").await?;
+    scope_row("c1", "s2", "write").await?;
+    resource_row("c1", "r1", "album").await?;
+    policy_row("c1", "p1", "perm", "scope").await?;
+    link("resource_scope", ("resource_id", "r1"), ("scope_id", "s1")).await?;
+    link("resource_scope", ("resource_id", "r1"), ("scope_id", "s2")).await?;
+    link("scope_policy", ("scope_id", "s1"), ("policy_id", "p1")).await?;
+    link("scope_policy", ("scope_id", "s2"), ("policy_id", "p1")).await?;
+
+    app.delete(format!("{}/s1", scopes_path("c1")))
+        .token(&token)
+        .await
+        .assert_status(204);
+
+    assert_eq!(count_where("resource_scope", "scope_id", "s1").await?, 0);
+    assert_eq!(count_where("scope_policy", "scope_id", "s1").await?, 0);
+    assert_eq!(count_where("resource_scope", "scope_id", "s2").await?, 1);
+    assert_eq!(count_where("scope_policy", "scope_id", "s2").await?, 1);
+    assert_eq!(count_where("resource_server_resource", "id", "r1").await?, 1);
+    assert_eq!(count_where("resource_server_policy", "id", "p1").await?, 1);
+    let resources = app
+        .get(format!("{}/s2/resources", scopes_path("c1")))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(names_of(&resources), ["album"]);
+    let permissions = app
+        .get(format!("{}/s2/permissions", scopes_path("c1")))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(names_of(&permissions), ["perm"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn foreign_clients_servers_and_scopes_are_404_on_scope_writes(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    let other = realm_row("other").await?;
+    client_row(&acme, "c1").await?;
+    client_row(&acme, "c2").await?;
+    client_row(&acme, "plain").await?;
+    client_row(&other, "c9").await?;
+    server_row("c1").await?;
+    server_row("c2").await?;
+    server_row("c9").await?;
+    scope_row("c1", "s1", "read").await?;
+    scope_row("c2", "s2", "mine").await?;
+    scope_row("c9", "s9", "outsider").await?;
+    let long = "x".repeat(4000);
+    let body = json!({"name": "x"});
+
+    for client in ["c9", "%00", "missing", long.as_str()] {
+        for response in [
+            app.post(scopes_path(client)).token(&token).json(body.clone()).await,
+            app.put(format!("{}/s1", scopes_path(client)))
+                .token(&token)
+                .json(body.clone())
+                .await,
+            app.delete(format!("{}/s1", scopes_path(client))).token(&token).await,
+        ] {
+            response.assert_status(404);
+            assert_eq!(response.json()["errorMessage"], "Client not found.", "{client}");
+        }
+    }
+
+    for response in [
+        app.post(scopes_path("plain")).token(&token).json(body.clone()).await,
+        app.put(format!("{}/s1", scopes_path("plain")))
+            .token(&token)
+            .json(body.clone())
+            .await,
+        app.delete(format!("{}/s1", scopes_path("plain"))).token(&token).await,
+    ] {
+        response.assert_status(404);
+        assert_eq!(response.json()["errorMessage"], "Resource server not found.");
+    }
+
+    for scope in ["s2", "s9", "c1", "%00", "missing", long.as_str()] {
+        for response in [
+            app.put(format!("{}/{scope}", scopes_path("c1")))
+                .token(&token)
+                .json(body.clone())
+                .await,
+            app.delete(format!("{}/{scope}", scopes_path("c1"))).token(&token).await,
+        ] {
+            response.assert_status(404);
+            assert_eq!(
+                response.json()["errorMessage"],
+                "Authorization scope not found.",
+                "{scope}"
+            );
+        }
+    }
+
+    let realm = "/admin/realms/missing/clients/c1/authz/resource-server/scope";
+    for response in [
+        app.post(realm).token(&token).json(body.clone()).await,
+        app.put(format!("{realm}/s1")).token(&token).json(body.clone()).await,
+        app.delete(format!("{realm}/s1")).token(&token).await,
+    ] {
+        response.assert_status(404);
+        assert_eq!(response.json()["errorMessage"], "Realm not found.");
+    }
+
+    assert_eq!(count_where("resource_server_scope", "id", "s1").await?, 1);
+    assert_eq!(count_where("resource_server_scope", "id", "s2").await?, 1);
+    assert_eq!(count_where("resource_server_scope", "id", "s9").await?, 1);
+    let kept = app.get(format!("{}/s1", scopes_path("c1"))).token(&token).await.json();
+    assert_eq!(kept["name"], "read");
+
+    for response in [
+        app.post(scopes_path("c1")).json(body.clone()).await,
+        app.put(format!("{}/s1", scopes_path("c1"))).json(body).await,
+        app.delete(format!("{}/s1", scopes_path("c1"))).await,
+    ] {
+        response.assert_status(401);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn invalid_scopes_are_400(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    client_row(&acme, "c1").await?;
+    server_row("c1").await?;
+    scope_row("c1", "s1", "read").await?;
+    let long = "x".repeat(256);
+
+    let bad = [
+        json!([]),
+        json!("text"),
+        json!(5),
+        json!({}),
+        json!({"name": null}),
+        json!({"name": ""}),
+        json!({"name": 5}),
+        json!({"name": ["a"]}),
+        json!({"name": "a\u{0}b"}),
+        json!({"name": long}),
+        json!({"name": "x", "iconUri": 5}),
+        json!({"name": "x", "iconUri": long}),
+        json!({"name": "x", "iconUri": "a\u{0}b"}),
+        json!({"name": "x", "displayName": ["a"]}),
+        json!({"name": "x", "displayName": long}),
+        json!({"name": "x", "displayName": "a\u{0}b"}),
+    ];
+
+    for body in &bad {
+        let created = app.post(scopes_path("c1")).token(&token).json(body.clone()).await;
+        assert_eq!(created.status(), 400, "{body}");
+        let updated = app
+            .put(format!("{}/s1", scopes_path("c1")))
+            .token(&token)
+            .json(body.clone())
+            .await;
+        assert_eq!(updated.status(), 400, "{body}");
+    }
+
+    for kind in ["application/json", "multipart/form-data; boundary=x"] {
+        let body = if kind.starts_with("multipart") { "x" } else { "{" };
+        app.post(scopes_path("c1"))
+            .token(&token)
+            .body(body)
+            .header("content-type", kind)
+            .await
+            .assert_status(400);
+        app.put(format!("{}/s1", scopes_path("c1")))
+            .token(&token)
+            .body(body)
+            .header("content-type", kind)
+            .await
+            .assert_status(400);
+    }
+
+    assert_eq!(
+        count_where("resource_server_scope", "resource_server_id", "c1").await?,
+        1
+    );
+    let kept = app.get(format!("{}/s1", scopes_path("c1"))).token(&token).await.json();
+    assert_eq!(kept, json!({"id": "s1", "name": "read"}));
+
+    let edge = app
+        .post(scopes_path("c1"))
+        .token(&token)
+        .json(json!({"name": "é".repeat(255), "displayName": "d".repeat(255)}))
+        .await;
+    edge.assert_status(201);
+
+    Ok(())
+}

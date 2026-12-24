@@ -518,6 +518,18 @@ pub fn routes(route: &mut Router) {
                 "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}/permissions",
                 authz_scope_links::permissions,
             );
+            route.post(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope",
+                authz_scopes::store,
+            );
+            route.put(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}",
+                authz_scopes::update,
+            );
+            route.delete(
+                "/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}",
+                authz_scopes::destroy,
+            );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);
             route.delete("/realms/{realm}/users/{user-id}", users::destroy);
