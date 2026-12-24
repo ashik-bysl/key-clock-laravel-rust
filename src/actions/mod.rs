@@ -3,6 +3,7 @@ pub mod client_scope_assignments;
 pub mod client_scopes;
 pub mod clients;
 pub mod groups;
+pub mod identity_providers;
 pub mod protocol_mappers;
 pub mod realms;
 pub mod role_mappings;
