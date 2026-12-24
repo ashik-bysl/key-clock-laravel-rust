@@ -140,3 +140,126 @@ async fn configs_of(ids: &[String]) -> laravel::Result<HashMap<String, Map<Strin
 
     Ok(configs)
 }
+
+const TYPES: &[&str] = &[
+    "oidc",
+    "keycloak-oidc",
+    "saml",
+    "github",
+    "google",
+    "facebook",
+    "microsoft",
+    "twitter",
+    "gitlab",
+    "bitbucket",
+    "linkedin",
+    "stackoverflow",
+    "instagram",
+    "paypal",
+    "openshift-v3",
+    "openshift-v4",
+];
+
+const MOST_CONFIG: usize = 200;
+const LONGEST: usize = 255;
+
+pub struct ProviderInput {
+    pub alias: String,
+    pub provider_id: String,
+    pub display_name: Option<String>,
+    pub enabled: bool,
+    pub trust_email: bool,
+    pub store_token: bool,
+    pub add_token_role: bool,
+    pub authenticate_by_default: bool,
+    pub link_only: bool,
+    pub config: Vec<(String, String)>,
+}
+
+/// Checks a provider body. `stored_type` is the type of the provider being updated, which cannot change.
+pub fn validate_provider(body: &Value, stored_type: Option<&str>) -> Result<ProviderInput, String> {
+    let body = body.as_object().ok_or("The body must be a JSON object.")?;
+
+    let alias = body
+        .get("alias")
+        .and_then(Value::as_str)
+        .filter(|alias| (1..=LONGEST).contains(&alias.chars().count()) && !alias.contains(['/', '\0']))
+        .ok_or("The alias is required and cannot contain a slash.")?
+        .to_string();
+
+    let provider_id = body
+        .get("providerId")
+        .and_then(Value::as_str)
+        .ok_or("The provider type is required.")?
+        .to_string();
+
+    if !TYPES.contains(&provider_id.as_str()) {
+        return Err("Unknown identity provider type.".to_string());
+    }
+
+    if stored_type.is_some_and(|stored| stored != provider_id) {
+        return Err("The provider type cannot be changed.".to_string());
+    }
+
+    let display_name = match body.get("displayName") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(name)) if !name.contains('\0') => Some(name.clone()).filter(|name| !name.is_empty()),
+        Some(_) => return Err("The display name must be text.".to_string()),
+    };
+
+    let flag = |key: &str, default: bool| match body.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(format!("{key} must be true or false.")),
+    };
+
+    Ok(ProviderInput {
+        alias,
+        provider_id,
+        display_name,
+        enabled: flag("enabled", true)?,
+        trust_email: flag("trustEmail", false)?,
+        store_token: flag("storeToken", false)?,
+        add_token_role: flag("addReadTokenRoleOnCreate", true)?,
+        authenticate_by_default: flag("authenticateByDefault", false)?,
+        link_only: flag("linkOnly", false)?,
+        config: config_entries(body.get("config"))?,
+    })
+}
+
+/// The config as text pairs; a number or boolean becomes text and a null value is left out.
+pub fn config_entries(config: Option<&Value>) -> Result<Vec<(String, String)>, String> {
+    let object = match config {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Object(object)) => object,
+        Some(_) => return Err("The config must be a JSON object.".to_string()),
+    };
+
+    if object.len() > MOST_CONFIG {
+        return Err(format!("The config can have at most {MOST_CONFIG} entries."));
+    }
+
+    let mut entries = Vec::new();
+
+    for (key, value) in object {
+        if !(1..=LONGEST).contains(&key.chars().count()) || key.contains('\0') {
+            return Err("A config key must be 1 to 255 characters without NUL.".to_string());
+        }
+
+        let text = match value {
+            Value::Null => continue,
+            Value::String(text) => text.clone(),
+            Value::Number(number) => number.to_string(),
+            Value::Bool(flag) => flag.to_string(),
+            _ => return Err("A config value must be text, a number or true or false.".to_string()),
+        };
+
+        if text.contains('\0') {
+            return Err("A config value cannot contain NUL.".to_string());
+        }
+
+        entries.push((key.clone(), text));
+    }
+
+    Ok(entries)
+}

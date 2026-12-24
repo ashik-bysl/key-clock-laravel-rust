@@ -456,6 +456,15 @@ pub fn routes(route: &mut Router) {
                 "/realms/{realm}/identity-provider/instances/{alias}",
                 identity_providers::show,
             );
+            route.post("/realms/{realm}/identity-provider/instances", identity_providers::store);
+            route.put(
+                "/realms/{realm}/identity-provider/instances/{alias}",
+                identity_providers::update,
+            );
+            route.delete(
+                "/realms/{realm}/identity-provider/instances/{alias}",
+                identity_providers::destroy,
+            );
             route.get("/realms/{realm}/users/{user-id}", users::show);
             route.put("/realms/{realm}/users/{user-id}", users::update);
             route.delete("/realms/{realm}/users/{user-id}", users::destroy);
