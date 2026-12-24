@@ -112,17 +112,19 @@ async fn an_admin_lists_identity_providers(app: Application) -> laravel::Result<
 
     let all = list("").await;
     assert_eq!(aliases(&all), ["adfs", "Github-corp", "okta"]);
-    assert!(all[2].get("config").is_none(), "the brief list has no config");
+    assert_eq!(
+        all[2]["config"],
+        json!({"clientId": "abc", "clientSecret": "**********"}),
+        "the default list is full"
+    );
     assert_eq!(all[2]["providerId"], "oidc");
     assert_eq!(all[2]["displayName"], "Okta");
     assert!(all[0].get("displayName").is_none());
 
-    let full = list("?briefRepresentation=false").await;
-    assert_eq!(
-        full[2]["config"],
-        json!({"clientId": "abc", "clientSecret": "**********"})
-    );
-    assert_eq!(full[0]["config"], json!({}));
+    let brief = list("?briefRepresentation=true").await;
+    assert!(brief[2].get("config").is_none(), "the brief list has no config");
+    assert_eq!(brief[2]["alias"], "okta");
+    assert_eq!(all[0]["config"], json!({}));
 
     assert_eq!(aliases(&list("?search=GIT").await), ["Github-corp"]);
     assert_eq!(aliases(&list("?type=oidc").await), ["okta"]);
@@ -223,7 +225,7 @@ async fn link_row(realm: &Realm, alias: &str, user: &str) -> laravel::Result<()>
 
 async fn mapper_row(realm: &Realm, id: &str, alias: &str) -> laravel::Result<()> {
     db::table("identity_provider_mapper")
-        .insert(values! { id: id, name: id, idp_alias: alias, idp_mapper_name: "hardcoded-role-idp-mapper", realm_id: realm.id.as_str() })
+        .insert(values! { id: id, name: id, idp_alias: alias, idp_mapper_name: "oidc-hardcoded-role-idp-mapper", realm_id: realm.id.as_str() })
         .await?;
     db::table("idp_mapper_config")
         .insert(values! { idp_mapper_id: id, name: "role", value: "admin" })
@@ -329,13 +331,13 @@ async fn secrets_are_masked_and_kept(app: Application) -> laravel::Result<()> {
     app.put(format!("{BASE}/okta"))
         .token(&token)
         .json(json!({"alias": "okta", "providerId": "oidc", "config": {
-            "clientId": "new", "clientSecret": "**********", "backupSecretKey": "fresh"
+            "clientId": "abc", "clientSecret": "**********", "backupSecretKey": "fresh"
         }}))
         .await
         .assert_status(204);
     assert_eq!(stored_config("p1", "clientSecret").await?, ["old"]);
     assert_eq!(stored_config("p1", "backupSecretKey").await?, ["fresh"]);
-    assert_eq!(stored_config("p1", "clientId").await?, ["new"]);
+    assert_eq!(stored_config("p1", "clientId").await?, ["abc"]);
 
     app.put(format!("{BASE}/okta"))
         .token(&token)
@@ -537,6 +539,7 @@ async fn invalid_providers_and_mappers_are_400(app: Application) -> laravel::Res
         json!({"alias": "x", "providerId": "oidc", "config": many}),
         json!({"alias": "x", "providerId": "oidc", "enabled": "yes"}),
         json!({"alias": "x", "providerId": "oidc", "displayName": 5}),
+        json!({"alias": "x", "providerId": "oidc", "displayName": long.clone()}),
     ];
 
     for body in &bad {
@@ -645,8 +648,8 @@ async fn foreign_and_odd_aliases_are_404_and_encoded_on_writes(app: Application)
 
 const OIDC_TYPES: [&str; 6] = [
     "hardcoded-attribute-idp-mapper",
-    "hardcoded-role-idp-mapper",
     "hardcoded-user-session-attribute-idp-mapper",
+    "oidc-hardcoded-role-idp-mapper",
     "oidc-role-idp-mapper",
     "oidc-user-attribute-idp-mapper",
     "oidc-username-idp-mapper",
@@ -654,8 +657,8 @@ const OIDC_TYPES: [&str; 6] = [
 
 const SAML_TYPES: [&str; 6] = [
     "hardcoded-attribute-idp-mapper",
-    "hardcoded-role-idp-mapper",
     "hardcoded-user-session-attribute-idp-mapper",
+    "oidc-hardcoded-role-idp-mapper",
     "saml-role-idp-mapper",
     "saml-user-attribute-idp-mapper",
     "saml-username-idp-mapper",
@@ -690,7 +693,7 @@ async fn an_admin_manages_identity_provider_mappers(app: Application) -> laravel
         .json(json!({
             "name": "zeta",
             "identityProviderAlias": "ignored",
-            "identityProviderMapper": "hardcoded-role-idp-mapper",
+            "identityProviderMapper": "oidc-hardcoded-role-idp-mapper",
             "config": {"role": "admin", "syncMode": "INHERIT", "count": 3}
         }))
         .await;
@@ -722,7 +725,7 @@ async fn an_admin_manages_identity_provider_mappers(app: Application) -> laravel
             "id": id,
             "name": "zeta",
             "identityProviderAlias": "okta",
-            "identityProviderMapper": "hardcoded-role-idp-mapper",
+            "identityProviderMapper": "oidc-hardcoded-role-idp-mapper",
             "config": {"count": "3", "role": "admin", "syncMode": "INHERIT"}
         })
     );
@@ -810,7 +813,7 @@ async fn invalid_identity_provider_mappers_are_400(app: Application) -> laravel:
     mapper_row(&acme, "m2", "okta").await?;
     let many: serde_json::Map<String, Value> = (0..201).map(|n| (format!("k{n}"), json!("v"))).collect();
     let long = "x".repeat(300);
-    let kind = "hardcoded-role-idp-mapper";
+    let kind = "oidc-hardcoded-role-idp-mapper";
 
     let bad = vec![
         json!([]),
@@ -908,7 +911,7 @@ async fn mappers_of_other_providers_and_realms_are_404(app: Application) -> lara
     mapper_row(&acme, "m1", "okta").await?;
     mapper_row(&other, "m9", "okta").await?;
     let long = "x".repeat(4000);
-    let body = json!({"name": "x", "identityProviderMapper": "hardcoded-role-idp-mapper"});
+    let body = json!({"name": "x", "identityProviderMapper": "oidc-hardcoded-role-idp-mapper"});
 
     for id in ["m9", "p1", "%00", "missing", long.as_str()] {
         let path = format!("{}/{id}", mappers_path("okta"));
@@ -974,6 +977,51 @@ async fn mappers_of_other_providers_and_realms_are_404(app: Application) -> lara
     ] {
         response.assert_status(401);
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_masked_secret_needs_a_new_value_when_the_destination_changes(app: Application) -> laravel::Result<()> {
+    let token = admin_token(&app).await?;
+    let acme = realm_row("acme").await?;
+    provider_row(&acme, "p1", "okta", "oidc", None).await?;
+    provider_config("p1", "clientId", "abc").await?;
+    provider_config("p1", "clientSecret", "old").await?;
+    provider_config("p1", "tokenUrl", "https://idp.example/token").await?;
+
+    let put = |config: Value| {
+        app.put(format!("{BASE}/okta"))
+            .token(&token)
+            .json(json!({"alias": "okta", "providerId": "oidc", "config": config}))
+    };
+
+    for (key, value) in [("tokenUrl", "https://evil.example/token"), ("clientId", "other")] {
+        let mut config =
+            json!({"clientId": "abc", "clientSecret": "**********", "tokenUrl": "https://idp.example/token"});
+        config[key] = json!(value);
+        let response = put(config).await;
+        assert_eq!(response.status(), 400, "{key}");
+        assert_eq!(
+            response.json()["errorMessage"],
+            "The secret must be entered again when connection settings change."
+        );
+        assert_eq!(stored_config("p1", "clientSecret").await?, ["old"]);
+        assert_eq!(stored_config("p1", "tokenUrl").await?, ["https://idp.example/token"]);
+    }
+
+    put(
+        json!({"clientId": "abc", "clientSecret": "**********", "tokenUrl": "https://idp.example/token", "scope": "x"}),
+    )
+    .await
+    .assert_status(204);
+    assert_eq!(stored_config("p1", "clientSecret").await?, ["old"]);
+
+    put(json!({"clientId": "abc", "clientSecret": "fresh", "tokenUrl": "https://new.example/token"}))
+        .await
+        .assert_status(204);
+    assert_eq!(stored_config("p1", "clientSecret").await?, ["fresh"]);
+    assert_eq!(stored_config("p1", "tokenUrl").await?, ["https://new.example/token"]);
 
     Ok(())
 }

@@ -203,8 +203,10 @@ pub fn validate_provider(body: &Value, stored_type: Option<&str>) -> Result<Prov
 
     let display_name = match body.get("displayName") {
         None | Some(Value::Null) => None,
-        Some(Value::String(name)) if !name.contains('\0') => Some(name.clone()).filter(|name| !name.is_empty()),
-        Some(_) => return Err("The display name must be text.".to_string()),
+        Some(Value::String(name)) if name.chars().count() <= LONGEST && !name.contains('\0') => {
+            Some(name.clone()).filter(|name| !name.is_empty())
+        }
+        Some(_) => return Err("The display name must be text of at most 255 characters.".to_string()),
     };
 
     let flag = |key: &str, default: bool| match body.get(key) {

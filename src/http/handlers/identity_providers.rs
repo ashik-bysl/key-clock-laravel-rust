@@ -40,7 +40,7 @@ pub async fn index(Params(realm_name): Params<String>, Query(params): Query<List
         Ok(providers) => providers,
         Err(message) => return Ok(admin_error(400, &message)),
     };
-    let brief = params.brief_representation != Some(false);
+    let brief = params.brief_representation == Some(true);
 
     Ok(Json(providers_json(&providers, brief).await?).into_response())
 }
@@ -82,6 +82,7 @@ pub async fn store(Params(realm_name): Params<String>, request: Request) -> lara
             ),
         )),
         ProviderOutcome::AliasUsed => Ok(admin_error(409, "Identity provider already exists.")),
+        ProviderOutcome::SecretNeeded => unreachable!("only an update can keep a stored secret"),
         ProviderOutcome::NotFound => Ok(admin_error(404, "Realm not found.")),
     }
 }
@@ -110,6 +111,10 @@ pub async fn update(
     match update_provider(&realm.id, &alias, &input).await? {
         ProviderOutcome::Saved(_) => Ok(NoContent.into_response()),
         ProviderOutcome::AliasUsed => Ok(admin_error(409, "Identity provider already exists.")),
+        ProviderOutcome::SecretNeeded => Ok(admin_error(
+            400,
+            "The secret must be entered again when connection settings change.",
+        )),
         ProviderOutcome::NotFound => Ok(admin_error(404, "Identity provider not found.")),
     }
 }

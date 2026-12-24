@@ -16,7 +16,7 @@ The system SHALL return the mapper types the provider supports.
 
 #### Scenario: Types by provider family
 - **WHEN** a caller lists
-- **THEN** the response is an object keyed by type id with `id`, `name`, `category`, `helpText` and `properties`: three hardcoded types for every provider, plus three `oidc-` types for `oidc`, `keycloak-oidc` and the social providers, or three `saml-` types for `saml`
+- **THEN** the response is an object keyed by type id with `id`, `name`, `category`, `helpText` and `properties`: three hardcoded types for every provider (`hardcoded-attribute-idp-mapper`, `hardcoded-user-session-attribute-idp-mapper`, `oidc-hardcoded-role-idp-mapper`), plus three `oidc-` types for `oidc`, `keycloak-oidc` and the social providers, or three `saml-` types for `saml`
 
 #### Scenario: Unknown provider
 - **WHEN** the alias does not exist in the realm

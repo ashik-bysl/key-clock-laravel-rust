@@ -16,7 +16,7 @@ const COMMON_TYPES: [(&str, &str, &str); 3] = [
         "Sets a user attribute to a fixed value.",
     ),
     (
-        "hardcoded-role-idp-mapper",
+        "oidc-hardcoded-role-idp-mapper",
         "Hardcoded Role",
         "Grants a fixed role to imported users.",
     ),

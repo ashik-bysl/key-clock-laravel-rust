@@ -8,8 +8,24 @@ use crate::models::IdentityProvider;
 pub enum ProviderOutcome {
     Saved(String),
     AliasUsed,
+    SecretNeeded,
     NotFound,
 }
+
+/// Settings that say where the secret is sent; a masked secret cannot be kept when one of them changes.
+const DESTINATION_KEYS: &[&str] = &[
+    "clientId",
+    "clientAuthMethod",
+    "issuer",
+    "tokenUrl",
+    "authorizationUrl",
+    "jwksUrl",
+    "userInfoUrl",
+    "logoutUrl",
+    "singleSignOnServiceUrl",
+    "singleLogoutServiceUrl",
+    "metadataDescriptorUrl",
+];
 
 pub async fn create_provider(realm_id: &str, input: &ProviderInput) -> laravel::Result<ProviderOutcome> {
     db::transaction(async |_| {
@@ -58,6 +74,12 @@ pub async fn update_provider(realm_id: &str, alias: &str, input: &ProviderInput)
             return Ok(ProviderOutcome::AliasUsed);
         }
 
+        let stored = stored_config(&provider.internal_id).await?;
+
+        if keeps_a_secret_for_a_new_destination(input, &stored) {
+            return Ok(ProviderOutcome::SecretNeeded);
+        }
+
         db::table("identity_provider")
             .filter(col("internal_id").eq(provider.internal_id.as_str()))
             .update(values! {
@@ -85,7 +107,6 @@ pub async fn update_provider(realm_id: &str, alias: &str, input: &ProviderInput)
                 .await?;
         }
 
-        let stored = stored_secrets(&provider.internal_id).await?;
         db::table("identity_provider_config")
             .filter(col("identity_provider_id").eq(provider.internal_id.as_str()))
             .delete()
@@ -144,7 +165,7 @@ pub async fn delete_provider(realm_id: &str, alias: &str) -> laravel::Result<boo
     .await
 }
 
-async fn stored_secrets(provider_id: &str) -> laravel::Result<Vec<(String, String)>> {
+async fn stored_config(provider_id: &str) -> laravel::Result<Vec<(String, String)>> {
     #[derive(db::FromRow)]
     struct Config {
         name: String,
@@ -158,9 +179,27 @@ async fn stored_secrets(provider_id: &str) -> laravel::Result<Vec<(String, Strin
 
     Ok(rows
         .into_iter()
-        .filter(|row| is_secret(&row.name))
         .filter_map(|row| row.value.map(|value| (row.name, value)))
         .collect())
+}
+
+fn keeps_a_secret_for_a_new_destination(input: &ProviderInput, stored: &[(String, String)]) -> bool {
+    let keeps_one = input
+        .config
+        .iter()
+        .any(|(name, value)| is_secret(name) && value == MASK && stored.iter().any(|(key, _)| key == name));
+
+    let value_in = |config: &[(String, String)], key: &str| {
+        config
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+    };
+
+    keeps_one
+        && DESTINATION_KEYS
+            .iter()
+            .any(|key| value_in(&input.config, key) != value_in(stored, key))
 }
 
 /// Stores the config; a masked secret keeps the value it had.

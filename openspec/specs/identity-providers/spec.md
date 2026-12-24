@@ -38,8 +38,8 @@ The system SHALL return the realm's providers, filtered by `search`, `type`, `ca
 - **THEN** `search` is a case-insensitive substring of the alias, `type` is the exact provider type, results are ordered by alias then internal id, `max` defaults to 100 and is at most 1000, and a bad or negative `first` or `max` falls back to its default; `capability` and `realmOnly` are accepted and ignored
 
 #### Scenario: Brief and full
-- **WHEN** a caller lists without `briefRepresentation` or with `briefRepresentation=true`
-- **THEN** `config` is left out; with `briefRepresentation=false` it is included
+- **WHEN** a caller lists without `briefRepresentation` or with `briefRepresentation=false`
+- **THEN** `config` is included; with `briefRepresentation=true` it is left out
 
 #### Scenario: NUL in a filter
 - **WHEN** `search` or `type` contains NUL
@@ -71,7 +71,7 @@ The system SHALL create a provider from the representation. The alias MUST be un
 - **THEN** the response is 400
 
 #### Scenario: Alias and config limits
-- **WHEN** the alias is empty, longer than 255 characters or has a slash or NUL, or the config has more than 200 entries, an empty or oversized key, or a value that is not text, a number or a boolean
+- **WHEN** the alias is empty, longer than 255 characters or has a slash or NUL, the display name is longer than 255 characters, or the config has more than 200 entries, an empty or oversized key, or a value that is not text, a number or a boolean
 - **THEN** the response is 400 and nothing is stored
 
 ### Requirement: Get an identity provider
@@ -115,6 +115,14 @@ The system SHALL update the provider from the representation.
 #### Scenario: Masked secret
 - **WHEN** a secret key is sent as `**********`
 - **THEN** its stored value is kept
+
+#### Scenario: Masked secret and a new destination
+- **WHEN** a secret key is sent as `**********` and `clientId`, `clientAuthMethod`, `issuer`, `tokenUrl`, `authorizationUrl`, `jwksUrl`, `userInfoUrl`, `logoutUrl`, `singleSignOnServiceUrl`, `singleLogoutServiceUrl` or `metadataDescriptorUrl` differs from the stored value
+- **THEN** the response is 400 `The secret must be entered again when connection settings change.` and nothing changes
+
+#### Scenario: Unsupported fields
+- **WHEN** the body has `firstBrokerLoginFlowAlias`, `postBrokerLoginFlowAlias` or `hideOnLogin`
+- **THEN** they are ignored: they are neither stored nor returned
 
 #### Scenario: Rename
 - **WHEN** the body alias differs from the path alias and is free
